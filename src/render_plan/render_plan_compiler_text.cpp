@@ -251,6 +251,19 @@ PreparedTextLayers prepare_text_layers(
             }
             definition.style.font.font_path = resolved->string();
         }
+        // A per-span font is a first-class asset reference. Resolve it through
+        // the same mounted asset root as the layer font so shaping can load
+        // the alternate family instead of receiving an unqualified path.
+        for (auto& span : definition.spans) {
+            if (!span.font || span.font->font_path.empty()) continue;
+            const auto resolved_span_font = resolver.resolve_logical(
+                std::filesystem::path(span.font->font_path));
+            if (!resolved_span_font) {
+                throw std::runtime_error(
+                    "font asset was not prepared: " + span.font->font_path);
+            }
+            span.font->font_path = resolved_span_font->string();
+        }
         if (layer.text_counter && layer.text_transitions)
             throw std::runtime_error(
                 "text layer '" + layer.id + "' cannot combine text_counter and text_transitions");

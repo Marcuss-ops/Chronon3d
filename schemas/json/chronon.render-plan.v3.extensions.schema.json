@@ -548,6 +548,11 @@
                           "type": "string",
                           "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
                         },
+                        "font": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 4096
+                        },
                         "font_size_mult": {
                           "type": "number",
                           "exclusiveMinimum": 0,
@@ -5640,6 +5645,11 @@
                     "color": {
                       "type": "string",
                       "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+                    },
+                    "font": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
                     },
                     "font_size_mult": {
                       "type": "number",

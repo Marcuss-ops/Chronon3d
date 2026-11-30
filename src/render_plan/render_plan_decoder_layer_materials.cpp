@@ -235,7 +235,8 @@ void decode_layer_text_spans(LayerPlan& layer, const nlohmann::json& value) {
                 if (!style.is_object() || style.empty())
                     throw std::runtime_error("text span style must be a non-empty object when present");
                 for (auto field = style.begin(); field != style.end(); ++field)
-                    if (field.key() != "color" && field.key() != "font_size_mult" &&
+                    if (field.key() != "color" && field.key() != "font" &&
+                        field.key() != "font_size_mult" &&
                         field.key() != "tracking" && field.key() != "stroke" && field.key() != "highlight")
                         throw std::runtime_error("text span style contains unsupported field '" + field.key() + "'");
                 if (style.contains("color")) {
@@ -244,6 +245,17 @@ void decode_layer_text_spans(LayerPlan& layer, const nlohmann::json& value) {
                     const auto color = decode_text_span_color(style.at("color").get<std::string>());
                     if (!color) throw std::runtime_error("text span has invalid color");
                     span.color = *color;
+                }
+                if (style.contains("font")) {
+                    if (!style.at("font").is_string())
+                        throw std::runtime_error("text span font must be a font asset path string");
+                    const auto font_path = style.at("font").get<std::string>();
+                    if (font_path.empty() || font_path.size() > 4096 ||
+                        font_path.find('\0') != std::string::npos)
+                        throw std::runtime_error("text span font path must be 1..4096 bytes without NUL");
+                    FontSpec span_font;
+                    span_font.font_path = font_path;
+                    span.font = std::move(span_font);
                 }
                 if (style.contains("font_size_mult")) {
                     if (!style.at("font_size_mult").is_number())

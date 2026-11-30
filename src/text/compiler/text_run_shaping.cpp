@@ -337,6 +337,15 @@ shape_paragraph_runs(
             for (std::size_t gi = source.start_glyph;
                  gi < source.end_glyph && gi < combined.glyphs.size(); ++gi) {
                 auto glyph = combined.glyphs[gi];
+                // The normal split path must carry the span paint onto every
+                // glyph, not only the grapheme-split path below. The MTSDF
+                // draw route selects a per-glyph colour only when this
+                // override exists; without it a styled span silently keeps
+                // the layer fill.
+                if (!glyph.fill_color_override &&
+                    para_runs[begin + owner].fill_color_override)
+                    glyph.fill_color_override =
+                        para_runs[begin + owner].fill_color_override;
                 // Preserve advance between clusters that share one paint span.
                 // Reset only at a paint boundary; resetting at every cluster
                 // collapsed mixed-script glyphs onto the same origin. Cluster

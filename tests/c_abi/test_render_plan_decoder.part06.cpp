@@ -59,7 +59,7 @@ TEST_CASE("render plan text spans preserve byte ranges and affect deterministic 
       "layers":[{"id":"caption","type":"text","text":"Hi future",
         "style":{"font":"fonts/roboto.ttf","font_size":32,"fill":"#FFFFFF"},
         "spans":[{"start":3,"end":9,"semantic_id":"word-0",
-          "style":{"color":"#FFB020","font_size_mult":1.3,
+          "style":{"color":"#FFB020","font":"fonts/Inter-Bold.ttf","font_size_mult":1.3,
             "stroke":{"color":"#FF0000","width_em":0.08},
             "highlight":{"background":"#000000","padding_em":0.5,"radius_em":0.2}}}]}],
       "output":{"path":"out.png"}})JSON");
@@ -71,6 +71,8 @@ TEST_CASE("render plan text spans preserve byte ranges and affect deterministic 
     CHECK(first->layers[0].text_spans[0].byte_start == 3);
     CHECK(first->layers[0].text_spans[0].byte_end == 9);
     CHECK(first->layers[0].text_spans[0].semantic_id == "word-0");
+    REQUIRE(first->layers[0].text_spans[0].font.has_value());
+    CHECK(first->layers[0].text_spans[0].font->font_path == "fonts/Inter-Bold.ttf");
     REQUIRE(first->layers[0].text_spans[0].stroke.has_value());
     CHECK(first->layers[0].text_spans[0].stroke->width_em == doctest::Approx(0.08f));
     REQUIRE(first->layers[0].text_spans[0].highlight.has_value());
@@ -82,6 +84,13 @@ TEST_CASE("render plan text spans preserve byte ranges and affect deterministic 
     const auto repeat = chronon3d::render_plan::decode_render_plan(source);
     REQUIRE(repeat.has_value());
     CHECK(first->content_fingerprint == repeat->content_fingerprint);
+    auto font_source = source;
+    font_source["layers"][0]["spans"][0]["style"]["font"] = "fonts/Inter-Regular.ttf";
+    const auto refonted = chronon3d::render_plan::decode_render_plan(font_source);
+    REQUIRE(refonted.has_value());
+    CHECK(first->content_fingerprint != refonted->content_fingerprint);
+    font_source["layers"][0]["spans"][0]["style"]["font"] = "";
+    CHECK_FALSE(chronon3d::render_plan::decode_render_plan(font_source).has_value());
     source["layers"][0]["spans"][0]["style"]["color"] = "#00FF00";
     const auto recolored = chronon3d::render_plan::decode_render_plan(source);
     REQUIRE(recolored.has_value());
