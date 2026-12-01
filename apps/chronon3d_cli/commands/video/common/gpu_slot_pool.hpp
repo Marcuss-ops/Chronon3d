@@ -5,6 +5,7 @@
 #include <chronon3d/runtime/frame/frame_execution_slot.hpp>
 #include <chronon3d/runtime/frame/frame_slot_pool.hpp>
 #include <chronon3d/runtime/frame/gpu_completion_tracker.hpp>
+#include <chronon3d/runtime/gpu_device_lost_error.hpp>
 #include <chronon3d/core/types/render_surface_handle.hpp>
 
 #include <chrono>
@@ -127,34 +128,44 @@ public:
     /// so a closing job never destroys surfaces the encoder still references.
     void drain() {
         std::unique_lock lock(mutex_);
-        spdlog::info("[drain-debug] start drain, capacity={}", slots_.capacity());
+        if (runtime::gpu_worker_poisoned()) {
+            // A lost Vulkan device cannot signal outstanding fences/events.
+            // Do not wait on those completions: the daemon callback will
+            // terminate this poisoned process after export unwinds.
+            closed_ = true;
+            spdlog::critical(
+                "[gpu_slot_pool::drain] GPU worker is poisoned; skipping completion waits for process recycle");
+            lock.unlock();
+            cv_free_.notify_all();
+            return;
+        }
         for (FrameSlotId slot_id = 0; slot_id < slots_.capacity(); ++slot_id) {
             if (gpu_completions_.has_completion(slot_id)) {
-                spdlog::info("[drain-debug] slot_id={} has completion, waiting", slot_id);
                 lock.unlock();
                 (void)gpu_completions_.wait_completion(slot_id);
                 lock.lock();
-                spdlog::info("[drain-debug] slot_id={} wait complete", slot_id);
+                if (runtime::gpu_worker_poisoned()) {
+                    closed_ = true;
+                    spdlog::critical(
+                        "[gpu_slot_pool::drain] GPU became poisoned while waiting; stopping drain for process recycle");
+                    lock.unlock();
+                    cv_free_.notify_all();
+                    return;
+                }
             }
         }
         reap_ready_locked();
-        spdlog::info("[drain-debug] reap done, busy_count={}", slots_.busy_count());
-        int loop_count = 0;
         while (slots_.busy_count() > 0) {
+            if (runtime::gpu_worker_poisoned()) {
+                closed_ = true;
+                spdlog::critical(
+                    "[gpu_slot_pool::drain] GPU became poisoned; stopping drain for process recycle");
+                lock.unlock();
+                cv_free_.notify_all();
+                return;
+            }
             reap_ready_locked();
             if (closed_) return;
-            if (++loop_count % 1000 == 1) {
-                for (FrameSlotId slot_id = 0; slot_id < slots_.capacity(); ++slot_id) {
-                    auto& s = slots_.slot(slot_id);
-                    if (s.state.load() != FrameSlotState::Free) {
-                        const bool has_c = gpu_completions_.has_completion(slot_id);
-                        const bool rdy = has_c ? gpu_completions_.completion_ready(slot_id) : false;
-                        spdlog::warn("[gpu_slot_pool::drain] slot={} state={} interop={} has_comp={} ready={}",
-                                     slot_id, static_cast<int>(s.state.load()),
-                                     static_cast<int>(s.interop_state.load()), has_c, rdy);
-                    }
-                }
-            }
             cv_free_.wait_for(lock, std::chrono::milliseconds(1));
         }
     }
