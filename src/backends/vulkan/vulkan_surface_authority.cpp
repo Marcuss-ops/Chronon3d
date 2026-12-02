@@ -124,6 +124,34 @@ template <typename ImageT, typename OwnerT>
 }
 
 template <typename ImageT, typename OwnerT>
+std::size_t VulkanSurfaceAuthority<ImageT, OwnerT>::retire_unbound_job_persistent_surfaces() {
+        require_owner();
+        std::vector<std::size_t> slots;
+        slots.reserve(physical_surfaces.size());
+        for (const auto& [slot, physical] : physical_surfaces) {
+            if (physical.desc.lifetime != runtime::LifetimeClass::JobPersistent ||
+                slot_in_use(slot) || slot_export_owned(slot) || slot_pinned(slot)) {
+                continue;
+            }
+            slots.push_back(slot);
+        }
+
+        std::size_t retired = 0;
+        for (const auto slot : slots) {
+            const auto it = physical_surfaces.find(slot);
+            if (it == physical_surfaces.end() || slot_in_use(slot) ||
+                slot_export_owned(slot) || slot_pinned(slot)) {
+                continue;
+            }
+            materializer_.destroy(it->second.image);
+            bump_slot_token(slot);
+            physical_surfaces.erase(it);
+            ++retired;
+        }
+        return retired;
+}
+
+template <typename ImageT, typename OwnerT>
 [[nodiscard]] bool VulkanSurfaceAuthority<ImageT, OwnerT>::slot_export_owned(
         std::size_t slot) const noexcept {
         const auto it = physical_surfaces.find(slot);

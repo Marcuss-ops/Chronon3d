@@ -536,6 +536,7 @@ struct VulkanBackend::Impl {
     void release_frame_transient_handles(
         bool log_lifecycle,
         std::span<const runtime::RenderSurfaceHandle> protected_handles = {});
+    void retire_unbound_job_persistent_surfaces();
     void release_frame_transient_surfaces() noexcept;
     void retire_completed_frame_transient_surfaces(
         std::span<const runtime::RenderSurfaceHandle> protected_handles = {}) noexcept;

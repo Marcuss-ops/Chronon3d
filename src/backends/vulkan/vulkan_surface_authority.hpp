@@ -330,6 +330,11 @@ void prune_unused_slots(std::size_t max_retained);
     // the normal prune policy intentionally retains a warm pool.
 void reclaim_unused_transient_slots();
 
+    // JobPersistent backing outlives frame retirement, but it must not outlive
+    // its final logical owner. Retire only unbound, unpinned, non-exported
+    // persistent slots at the owning job boundary.
+std::size_t retire_unbound_job_persistent_surfaces();
+
 private:
 void prune_unused_slots_impl(bool force, std::size_t max_retained);
 

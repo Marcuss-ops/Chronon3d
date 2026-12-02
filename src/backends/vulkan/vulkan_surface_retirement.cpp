@@ -81,6 +81,19 @@ void VulkanBackend::Impl::release_frame_transient_handles(
     reclaim_unused_transient_surface_slots();
 }
 
+void VulkanBackend::Impl::retire_unbound_job_persistent_surfaces() {
+    // JobPersistent means the backing image must outlive frame retirement, not
+    // that it can outlive its final logical owner. GPU asset cache entries keep
+    // a surface binding while cached; per-job scratch (including native echo
+    // history) drops its binding from the owning finalizer. Reclaim only those
+    // now-unbound slots, preserving cache entries and external exports.
+    const auto retired = surfaces.retire_unbound_job_persistent_surfaces();
+    stats.surface_releases += retired;
+    if (retired > 0 && surface_lifecycle_diag_enabled()) {
+        spdlog::info("[surface-lifecycle] retired unbound job-persistent surfaces count={}", retired);
+    }
+}
+
 void VulkanBackend::Impl::release_frame_transient_surfaces() noexcept {
     try {
         // Explicit end-of-job drain: wait only for submissions tracked by
@@ -94,6 +107,7 @@ void VulkanBackend::Impl::release_frame_transient_surfaces() noexcept {
         // The tracked-submission drain above makes orphaned transient
         // backing images safe to destroy without a global device idle.
         release_frame_transient_handles(/*log_lifecycle=*/false);
+        retire_unbound_job_persistent_surfaces();
         prune_unused_transient_slots(0);
         if (surfaces.physical_surfaces.size() > 32) {
             // Diagnose why the forced prune retained images. A slot survives

@@ -1235,6 +1235,28 @@ TEST_CASE("Vulkan native surfaces stay device-local across upload and composite"
     CHECK(output[3] == doctest::Approx(0.5f));
 }
 
+TEST_CASE("Vulkan job finalizer retires unbound JobPersistent surfaces") {
+    using namespace chronon3d;
+    using namespace chronon3d::runtime;
+
+    backends::vulkan::VulkanBackend backend;
+    RenderSurfaceRegistry registry;
+    const auto desc = SurfaceDesc::make(
+        2, 2, PixelFormat::Rgba32Float, ResourceUsage::Storage,
+        LifetimeClass::JobPersistent);
+    const auto handle = registry.create(desc);
+    REQUIRE(handle != kInvalidRenderSurfaceHandle);
+    REQUIRE(backend.create_surface(handle, desc).ok());
+    CHECK(backend.physical_surface_count() == 1);
+
+    REQUIRE(backend.release_surface(handle).ok());
+    REQUIRE(registry.release(handle));
+    CHECK(backend.physical_surface_count() == 1);
+
+    backend.release_frame_transient_surfaces();
+    CHECK(backend.physical_surface_count() == 0);
+}
+
 TEST_CASE("Vulkan GEL composite transmits backdrop with channel-dependent absorption") {
     using namespace chronon3d;
     backends::vulkan::VulkanBackend backend;
