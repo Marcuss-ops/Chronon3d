@@ -50,6 +50,13 @@ ipc::Reply DaemonService::handle_render_job_request(
             }
             if (!job_id.empty()) {
                 const auto admission = begin_job_status(job_id);
+                if (admission.verdict == JobAdmission::AlreadyCompleted) {
+                    // Identical plan, already certified: replay the original
+                    // success payload so the caller reuses the artifact. A
+                    // duplicate must never fail a job at the end of its
+                    // pipeline (measured: 7 script.generate failures/24h).
+                    return ipc::Reply{ipc::Status::Ok, admission.message};
+                }
                 if (admission.verdict != JobAdmission::Admitted) {
                     return ipc::Reply{ipc::Status::BadRequest, admission.message};
                 }

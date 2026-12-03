@@ -67,9 +67,13 @@ DaemonService::JobAdmissionResult DaemonService::begin_job_status(std::string_vi
             "RENDER_JOB duplicate active job_id '" + id +
                 "' (state=running); wait for it or retry after it fails"};
     case JobState::Completed:
+        // A completed content-addressed job is a CACHE HIT, not an error.
+        // The record already holds the successful reply (update_job_status
+        // stores reply.message on completion), so the retry can return that
+        // exact payload and the caller reuses the certified artifact instead
+        // of failing a job that has nothing left to render.
         return JobAdmissionResult{JobAdmission::AlreadyCompleted,
-            "RENDER_JOB duplicate completed job_id '" + id +
-                "' (an identical plan was already rendered; reuse the artifact)"};
+            it->second.message};
     case JobState::Failed:
         // The retained entry is the record of the PREVIOUS attempt, not an
         // admission decision. Drop it from the terminal ring and let the

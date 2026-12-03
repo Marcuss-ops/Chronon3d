@@ -417,7 +417,10 @@ TEST_CASE("daemon socket survives a rejected render job and accepts the next one
     CHECK(accepted_status->status == Status::Ok);
     CHECK(accepted_status->message.find("\"state\":\"completed\"") != std::string::npos);
     REQUIRE(duplicate_job.has_value());
-    CHECK(duplicate_job->status == Status::BadRequest);
+    // A duplicate completed content-addressed job is a cache hit: the daemon
+    // replays the original success payload and performs no second dispatch.
+    CHECK(duplicate_job->status == Status::Ok);
+    CHECK(duplicate_job->message == accepted->message);
     CHECK(dispatch_count.load(std::memory_order_relaxed) == 3);
     REQUIRE(shutdown.has_value());
     CHECK(shutdown->status == Status::Shutdown);
