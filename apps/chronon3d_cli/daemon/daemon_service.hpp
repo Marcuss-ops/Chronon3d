@@ -125,6 +125,10 @@ public:
     struct JobStatusRecord {
         JobState state{JobState::Prepared};
         std::string message;
+        /// Live frame counters of the running render. Attached once execution
+        /// starts and cleared on a terminal state; GET_JOB_STATUS reads the
+        /// atomics so a long native render stays observable.
+        std::shared_ptr<media::VideoJobExecutionContext> progress;
     };
     /// Admission verdict for a RENDER_JOB job id. The id is a CONTENT key
     /// (derived from the deterministic plan), while a submission is an
@@ -173,6 +177,10 @@ private:
     ipc::Reply ipc_get_job_status(const std::string& job_id);
     ipc::Reply ipc_assemble_segments(const std::string& payload);
     [[nodiscard]] JobAdmissionResult begin_job_status(std::string_view job_id);
+    void attach_job_progress(
+        std::string_view job_id,
+        std::shared_ptr<media::VideoJobExecutionContext> progress);
+    void clear_job_progress(std::string_view job_id);
     void update_job_status(std::string_view job_id, JobState state,
                            std::string message);
     [[nodiscard]] std::shared_ptr<SoftwareRenderer> warm_renderer_for_device(

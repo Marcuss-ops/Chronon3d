@@ -214,6 +214,10 @@ ipc::Reply DaemonService::handle_render_job_request(
             spdlog::debug("[daemon] RENDER_JOB placed on device {} (native_nvenc={}, vram_est={}MB)",
                           reserved_device, native_nvenc, estimated_vram / (1024 * 1024));
             auto video_execution = std::make_shared<media::VideoJobExecutionContext>();
+            // Publish the frame counters before dispatch: the render loop
+            // advances them and the separate GET_JOB_STATUS connection reads
+            // them while this RENDER_JOB is still blocking.
+            attach_job_progress(job_id, video_execution);
             video_execution->device_scheduler = &m_device_scheduler;
             // Receipt deferral (TICKET-OVERLAY-THROUGHPUT fix 1): the job
             // layer hands the assembled receipt step back here instead of
@@ -277,6 +281,7 @@ ipc::Reply DaemonService::handle_render_job_request(
 
             // Release execution context and reservation to return credits immediately
             video_execution.reset();
+            clear_job_progress(job_id);
 
             // Wake any pending job waiting in admission
             m_admission_cv.notify_all();

@@ -87,14 +87,40 @@ DaemonService::JobAdmissionResult DaemonService::begin_job_status(std::string_vi
         "RENDER_JOB duplicate job_id '" + id + "' in an unknown state"};
 }
 
+void DaemonService::attach_job_progress(
+    std::string_view job_id,
+    std::shared_ptr<media::VideoJobExecutionContext> progress) {
+    if (job_id.empty() || !progress) return;
+    std::lock_guard lock(m_job_status_mutex);
+    const auto it = m_job_statuses.find(job_id);
+    if (it == m_job_statuses.end()) return;
+    it->second.progress = std::move(progress);
+}
+
+void DaemonService::clear_job_progress(std::string_view job_id) {
+    if (job_id.empty()) return;
+    std::lock_guard lock(m_job_status_mutex);
+    const auto it = m_job_statuses.find(job_id);
+    if (it == m_job_statuses.end()) return;
+    // Do not extend the execution context past its render: it may still own
+    // device credits, and the receipt step deliberately runs after they are
+    // released.
+    it->second.progress.reset();
+}
+
 void DaemonService::update_job_status(
     std::string_view job_id, JobState state, std::string message) {
     if (job_id.empty()) return;
     std::lock_guard lock(m_job_status_mutex);
     const auto it = m_job_statuses.find(job_id);
     if (it == m_job_statuses.end()) return;
-    it->second = JobStatusRecord{state, std::move(message)};
+    // A lifecycle transition (Prepared → Running) must not drop the counters
+    // the render loop has already published. A terminal state ends the
+    // watchdog's interest in them, so it releases the execution context.
+    auto progress = std::move(it->second.progress);
+    it->second = JobStatusRecord{state, std::move(message), std::move(progress)};
     if (state != JobState::Completed && state != JobState::Failed) return;
+    it->second.progress.reset();
 
     std::erase(m_terminal_job_history, std::string{job_id});
     m_terminal_job_history.emplace_back(job_id);
@@ -128,9 +154,17 @@ ipc::Reply DaemonService::ipc_get_job_status(const std::string& job_id) {
     case JobState::Completed: state = "completed"; break;
     case JobState::Failed: state = "failed"; break;
     }
-    return ipc::Reply{ipc::Status::Ok,
-        nlohmann::json{{"job_id", job_id}, {"state", state},
-                       {"message", it->second.message}}.dump()};
+    nlohmann::json body{{"job_id", job_id}, {"state", state},
+                        {"message", it->second.message}};
+    if (it->second.progress) {
+        // Optional on the wire: absent means "this daemon does not report
+        // frame milestones", never "zero frames rendered".
+        body["frames_done"] = it->second.progress->frames_done.load(
+            std::memory_order_relaxed);
+        body["frames_total"] = it->second.progress->frames_total.load(
+            std::memory_order_relaxed);
+    }
+    return ipc::Reply{ipc::Status::Ok, body.dump()};
 }
 
 } // namespace chronon3d::cli

@@ -5,6 +5,7 @@
 
 #include <chronon3d/runtime/telemetry/render_telemetry_record.hpp>
 #include <chronon3d/media/video/video_execution_resolver.hpp>
+#include <chronon3d/media/video/video_job_execution_context.hpp>
 #include <chronon3d/media/video/media_probe.hpp>
 #include <chronon3d/media/video/native_video_frame_decoder.hpp>
 #include <chronon3d/compiler/compiled_program.hpp>
@@ -129,6 +130,10 @@ struct RenderLoopContext {
     PipelineDepthMetrics& pipeline_metrics;
     std::atomic<bool>& writer_failed;
     std::atomic<int>& frames_encoded;
+    /// Daemon-visible job context. Non-null under the persistent daemon; the
+    /// loop publishes frames_done/frames_total there so GET_JOB_STATUS can
+    /// report real render progress instead of a silent transport.
+    media::VideoJobExecutionContext* execution_context{nullptr};
     runtime::GpuSlotPool& execution_slots;
     std::shared_ptr<media::VideoDeviceRuntime> device_runtime;
     TripleBufferArena* triple_arena{nullptr};

@@ -100,6 +100,7 @@ RenderLoopOutput run_pipe_export_loop(
         .pipeline_metrics = session.pipeline_metrics,
         .writer_failed = session.writer_failed,
         .frames_encoded = session.frames_encoded,
+        .execution_context = session.execution_context.get(),
         .execution_slots = session.full_graph_session->execution_slots,
         .device_runtime = session.device_runtime,
         .triple_arena = session.full_graph_session->triple_arena.get(),

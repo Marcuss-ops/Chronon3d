@@ -258,6 +258,11 @@ TEST_CASE("daemon socket survives a rejected render job and accepts the next one
             queued_image_prefetch_ms = prepared_plan->prelock_image_decode_ms;
             return Reply{Status::Ok, "queued plan prepared before execution admission"};
         }
+        // The long render publishes frame milestones while it runs; the
+        // separate GET_JOB_STATUS connection must see them instead of a
+        // silent daemon.
+        video_execution->frames_total.store(50, std::memory_order_relaxed);
+        video_execution->frames_done.store(17, std::memory_order_relaxed);
         {
             std::unique_lock lock(dispatch_mutex);
             full_video_dispatch_waiting = true;
@@ -413,6 +418,8 @@ TEST_CASE("daemon socket survives a rejected render job and accepts the next one
     REQUIRE(running_status.has_value());
     CHECK(running_status->status == Status::Ok);
     CHECK(running_status->message.find("\"state\":\"running\"") != std::string::npos);
+    CHECK(running_status->message.find("\"frames_done\":17") != std::string::npos);
+    CHECK(running_status->message.find("\"frames_total\":50") != std::string::npos);
     REQUIRE(accepted_status.has_value());
     CHECK(accepted_status->status == Status::Ok);
     CHECK(accepted_status->message.find("\"state\":\"completed\"") != std::string::npos);

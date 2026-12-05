@@ -70,6 +70,19 @@ RenderLoopResult run_render_loop(const RenderLoopContext& ctx) {
     auto& status = result.status;
     const int total = static_cast<int>(ctx.end - ctx.start);
     Frame current_frame = ctx.start;
+    // Liveness for the daemon's render watchdog: the transport polls
+    // GET_JOB_STATUS and treats a frozen frame counter as a stall. Publish the
+    // fixed window once and advance frames_done per completed frame.
+    if (ctx.execution_context) {
+        ctx.execution_context->frames_total.store(
+            static_cast<std::int64_t>(total), std::memory_order_relaxed);
+    }
+    const auto publish_progress = [&ctx](int done) {
+        if (ctx.execution_context) {
+            ctx.execution_context->frames_done.store(
+                static_cast<std::int64_t>(done), std::memory_order_relaxed);
+        }
+    };
     const auto loop_t0 = profiling::now();
     ctx.telemetry_anchor_ns.store(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -203,6 +216,7 @@ RenderLoopResult run_render_loop(const RenderLoopContext& ctx) {
                     break;
                 }
                 ++status.frames_enqueued;
+                publish_progress(done_count);
                 ctx.telemetry_frames.push_back({
                     .frame_number = static_cast<int>(current_frame),
                     .wall_start_ms = profiling::duration_ms(loop_t0, frame_loop_t0),
@@ -324,6 +338,7 @@ RenderLoopResult run_render_loop(const RenderLoopContext& ctx) {
                     ? static_cast<int>(ctx.counters->program_cache_capacity.load(std::memory_order_relaxed))
                     : 0
             });
+            publish_progress(done_count);
         }
     } catch (const std::exception& e) {
         mark_pipe_exception(status, current_frame, e);

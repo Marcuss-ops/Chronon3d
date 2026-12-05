@@ -4,6 +4,7 @@
 #include <chronon3d/media/video/media_probe.hpp>
 #include <chronon3d/media/video/video_device_runtime.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -108,6 +109,13 @@ struct VideoJobExecutionContext {
     std::shared_ptr<VideoRuntimeRegistry> video_runtimes;
     std::shared_ptr<PersistentVideoRenderState> persistent_render_state;
     runtime::DeviceId device_id{0};
+    /// Live render progress for the daemon's GET_JOB_STATUS liveness probe.
+    /// The render loop publishes frames_done after every rendered frame and
+    /// fixes frames_total when it starts; a CLI one-shot leaves both at zero.
+    /// RenderingGen treats zero as "not reported", so the counters are a
+    /// liveness signal, never an invented frame position.
+    std::atomic<std::int64_t> frames_done{0};
+    std::atomic<std::int64_t> frames_total{0};
     /// CPU image-cache population performed before daemon execution admission.
     /// The exporter folds it into prepare timings so overlapped work remains
     /// visible in per-job receipts and sidecars.

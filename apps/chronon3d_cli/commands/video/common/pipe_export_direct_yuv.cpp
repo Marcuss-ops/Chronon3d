@@ -37,6 +37,10 @@ RenderLoopOutput run_direct_yuv_loop(
     };
 
     const int total = static_cast<int>((end - start).integral());
+    if (session.execution_context) {
+        session.execution_context->frames_total.store(
+            static_cast<std::int64_t>(total), std::memory_order_relaxed);
+    }
     std::vector<FrameTiming> timings;
     if (total > 0) timings.reserve(static_cast<std::size_t>(total));
     const auto loop_start = std::chrono::steady_clock::now();
@@ -119,6 +123,10 @@ RenderLoopOutput run_direct_yuv_loop(
             ++status.frames_enqueued;
             timings.push_back(timing);
             const int done = static_cast<int>((frame - start).integral() + 1);
+            if (session.execution_context) {
+                session.execution_context->frames_done.store(
+                    static_cast<std::int64_t>(done), std::memory_order_relaxed);
+            }
             if (should_log_pipe_progress(done, total)) {
                 spdlog::info("[video]   {}/{} frames", done, total);
             }
