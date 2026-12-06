@@ -19,7 +19,27 @@ bool VulkanSurfaceAuthority<ImageT, OwnerT>::acquire_pending_cuda_surface(std::s
             it->second.image.export_handed_off = false;
         }
         return true;
-    }
+}
+
+template <typename ImageT, typename OwnerT>
+void VulkanSurfaceAuthority<ImageT, OwnerT>::clear_cuda_interop_state() {
+        // The job boundary closed the external consumer, so a pending handoff
+        // is complete even though no Vulkan frame ever referenced the surface
+        // again. Leaving the slot in `cuda_pending_surfaces` is what made a
+        // warm daemon crash: slot ids restart at kUnplannedSlotBase once the
+        // physical pool empties, so the stale id could match a brand-new,
+        // non-exportable graph surface. submit_batch() then pushed that
+        // surface's null external semaphore into vkQueueSubmit.
+        for (const auto slot : cuda_pending_surfaces) {
+            const auto it = physical_surfaces.find(slot);
+            if (it != physical_surfaces.end()) {
+                it->second.image.export_handed_off = false;
+            }
+        }
+        cuda_pending_surfaces.clear();
+        cuda_ready_surfaces.clear();
+        cuda_export_ready_surfaces.clear();
+}
 #endif
 
 template <typename ImageT, typename OwnerT>

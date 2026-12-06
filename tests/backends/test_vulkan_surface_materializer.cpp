@@ -191,6 +191,38 @@ TEST_CASE("CUDA handoffs remain pending until their own surface is recorded") {
     CHECK(authority.cuda_pending_surfaces.empty());
     CHECK(authority.cuda_ready_surfaces.contains(12));
 }
+
+TEST_CASE("job-end drain clears stale CUDA handoff bookkeeping") {
+    // Warm-daemon regression: the job boundary closed the external consumer,
+    // but the pending slot id survived into the next job. Slot ids restart at
+    // kUnplannedSlotBase once the physical pool empties, so the stale entry
+    // could match a new non-exportable graph surface and submit its null
+    // semaphore (SEGV at 0x111 inside vkQueueSubmit).
+    VulkanSurfaceAuthority<FakeImage, FakeSurfaceOwner> authority;
+    FakeSurfaceOwner owner;
+    authority.owner_ = &owner;
+    constexpr std::size_t pending_slot = 11;
+    authority.bind(0xC50001u, pending_slot, test_desc());
+    authority.physical_surfaces.at(pending_slot).image.export_handed_off = true;
+    authority.cuda_pending_surfaces.insert(pending_slot);
+    authority.cuda_ready_surfaces.insert(12);
+    authority.cuda_export_ready_surfaces.insert(13);
+
+    authority.clear_cuda_interop_state();
+
+    CHECK(authority.cuda_pending_surfaces.empty());
+    CHECK(authority.cuda_ready_surfaces.empty());
+    CHECK(authority.cuda_export_ready_surfaces.empty());
+    CHECK_FALSE(authority.physical_surfaces.at(pending_slot)
+                    .image.export_handed_off);
+
+    // With the stale handoff cleared the slot is reclaimable, so the next
+    // job cannot bind a fresh surface to an id the previous job still owned.
+    authority.surface_bindings.erase(0xC50001u);
+    authority.prune_unused_slots(0);
+    CHECK(authority.physical_surfaces.find(pending_slot) ==
+          authority.physical_surfaces.end());
+}
 #endif
 
 TEST_CASE("a surface handed to CUDA is retained by the lazy prune") {

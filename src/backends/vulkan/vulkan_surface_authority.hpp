@@ -150,6 +150,12 @@ public:
 
 bool acquire_pending_cuda_surface(std::size_t slot);
     std::unordered_set<std::size_t> cuda_export_ready_surfaces{};
+    // End-of-job drain for the CUDA/NVENC handoff bookkeeping. The external
+    // consumer (decoder/encoder) is closed at the job boundary, so every
+    // pending handoff is finished: clearing the sets prevents a stale slot id
+    // from matching a surface allocated by the next job on a warm daemon, and
+    // clearing `export_handed_off` lets the prune reclaim those slots.
+    void clear_cuda_interop_state();
 #endif
     struct DeferredSurfaceRelease {
         runtime::RenderSurfaceHandle handle{runtime::kInvalidRenderSurfaceHandle};

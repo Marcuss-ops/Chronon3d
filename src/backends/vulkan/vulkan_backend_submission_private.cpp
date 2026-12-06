@@ -170,6 +170,13 @@ std::uint64_t VulkanBackend::Impl::submit(bool wait_for_completion) {
         const auto it = surfaces.physical_surfaces.find(physical_slot);
         if (it == surfaces.physical_surfaces.end()) continue;
         auto& image = it->second.image;
+        if (image.cuda_to_vulkan == VK_NULL_HANDLE ||
+            image.vulkan_to_cuda == VK_NULL_HANDLE) {
+            throw std::runtime_error(
+                "[vulkan] CUDA interop semaphores missing for physical slot " +
+                std::to_string(physical_slot) +
+                " (stale handoff from a previous job)");
+        }
         wait_semaphores.push_back(image.cuda_to_vulkan);
         // Reused encoder surfaces can be cleared/copied by transfer before
         // compute; the external ownership acquire covers both stages. Only
@@ -192,6 +199,13 @@ std::uint64_t VulkanBackend::Impl::submit(bool wait_for_completion) {
         const auto it = surfaces.physical_surfaces.find(physical_slot);
         if (it == surfaces.physical_surfaces.end()) continue;
         auto& image = it->second.image;
+        if (image.cuda_to_vulkan == VK_NULL_HANDLE ||
+            image.vulkan_to_cuda == VK_NULL_HANDLE) {
+            throw std::runtime_error(
+                "[vulkan] CUDA interop semaphores missing for physical slot " +
+                std::to_string(physical_slot) +
+                " (stale handoff from a previous job)");
+        }
         signal_semaphores.push_back(image.vulkan_to_cuda);
         const auto value = image.cuda_timeline
             ? image.interop_generation->reserve_vulkan_to_cuda_signal() : 0;

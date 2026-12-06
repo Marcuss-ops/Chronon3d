@@ -94,12 +94,23 @@ void VulkanBackend::Impl::retire_unbound_job_persistent_surfaces() {
     }
 }
 
+void VulkanBackend::Impl::reset_cuda_interop_job_state() {
+#ifdef CHRONON3D_ENABLE_CUDA_INTEROP
+    surfaces.clear_cuda_interop_state();
+#endif
+}
+
 void VulkanBackend::Impl::release_frame_transient_surfaces() noexcept {
     try {
         // Explicit end-of-job drain: wait only for submissions tracked by
         // this backend. Do not use vkDeviceWaitIdle here; the compiled
         // frame path must never acquire an implicit device-global sync.
         wait_for_pending();
+        // The decoder/encoder that owned every external handoff is closed at
+        // this point: no CUDA consumer can still be reading these slots. Reset
+        // the handoff bookkeeping before the prune so a warm daemon never
+        // carries a stale slot id (and its null semaphores) into the next job.
+        reset_cuda_interop_job_state();
         flush_deferred_surface_releases();
         for (auto& handles : surfaces.frame_slot_transient_handles) {
             handles.clear();

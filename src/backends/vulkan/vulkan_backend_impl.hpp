@@ -537,6 +537,10 @@ struct VulkanBackend::Impl {
         bool log_lifecycle,
         std::span<const runtime::RenderSurfaceHandle> protected_handles = {});
     void retire_unbound_job_persistent_surfaces();
+    // Drops the per-job CUDA/NVENC handoff bookkeeping (see
+    // VulkanSurfaceAuthority::clear_cuda_interop_state). Must run after the
+    // GPU drain and with the external consumer closed.
+    void reset_cuda_interop_job_state();
     void release_frame_transient_surfaces() noexcept;
     void retire_completed_frame_transient_surfaces(
         std::span<const runtime::RenderSurfaceHandle> protected_handles = {}) noexcept;
