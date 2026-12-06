@@ -10,14 +10,23 @@ namespace chronon3d::backends::vulkan {
 template <typename ImageT, typename OwnerT>
 bool VulkanSurfaceAuthority<ImageT, OwnerT>::acquire_pending_cuda_surface(std::size_t slot) {
         if (!cuda_pending_surfaces.contains(slot)) return false;
+        const auto it = physical_surfaces.find(slot);
+        // The pending set is keyed by a physical slot id, but a rebuild can
+        // replace the image behind that id. Only a live external surface can
+        // own a CUDA handoff; anything else is a stale entry from a destroyed
+        // image and must never reach submit_batch as a null semaphore.
+        if (it == physical_surfaces.end() ||
+            !it->second.image.exportable ||
+            it->second.image.cuda_to_vulkan == VK_NULL_HANDLE ||
+            it->second.image.vulkan_to_cuda == VK_NULL_HANDLE) {
+            cuda_pending_surfaces.erase(slot);
+            return false;
+        }
         cuda_ready_surfaces.insert(slot);
         cuda_pending_surfaces.erase(slot);
         // The consumer returned ownership: the next submission waits on C2V
         // before touching the image, so the lazy prune may reclaim it again.
-        const auto it = physical_surfaces.find(slot);
-        if (it != physical_surfaces.end()) {
-            it->second.image.export_handed_off = false;
-        }
+        it->second.image.export_handed_off = false;
         return true;
 }
 
@@ -182,7 +191,12 @@ template <typename ImageT, typename OwnerT>
         // Exported but not yet submitted: the consumer already holds the
         // imported memory description, so the slot is reserved just like a
         // handed-off one until `acquire_pending_cuda_surface()` returns it.
-        if (cuda_pending_surfaces.contains(slot)) return true;
+        // Ready/export-ready entries belong to a recorded command buffer that
+        // has not reached submit_batch yet: re-materializing the image would
+        // silently null the semaphores that submission is about to push.
+        if (cuda_pending_surfaces.contains(slot) ||
+            cuda_ready_surfaces.contains(slot) ||
+            cuda_export_ready_surfaces.contains(slot)) return true;
 #endif
         return false;
 }
@@ -483,6 +497,22 @@ void VulkanSurfaceAuthority<ImageT, OwnerT>::prune_unused_slots_impl(bool force,
                 ++it;
                 continue;
             }
+#ifdef CHRONON3D_ENABLE_CUDA_INTEROP
+            // An imported surface whose ownership token has not been consumed
+            // by Vulkan is still owned by CUDA. Destroying it would both free
+            // memory the external consumer may still read and leave its id in
+            // `cuda_pending_surfaces`; a later allocation could reuse that id
+            // with a plain graph image carrying null external semaphores.
+            // The ready/export-ready sets are the same hazard one step later:
+            // their slot is referenced by a recorded command buffer that has
+            // not been submitted yet, so the image must survive until submit.
+            if (cuda_pending_surfaces.contains(it->first) ||
+                cuda_ready_surfaces.contains(it->first) ||
+                cuda_export_ready_surfaces.contains(it->first)) {
+                ++it;
+                continue;
+            }
+#endif
             materializer_.destroy(it->second.image);
             bump_slot_token(it->first);
             it = physical_surfaces.erase(it);

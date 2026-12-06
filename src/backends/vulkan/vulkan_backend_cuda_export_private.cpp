@@ -75,37 +75,9 @@ void VulkanBackend::Impl::create_cuda_external_surface(
     auto& physical = surfaces.physical_surfaces[slot];
     make_image(physical.image, desc.width, desc.height, true,
                to_vk_format(desc.format));
-    physical.image.interop_generation = std::make_shared<InteropGeneration>();
-    try {
-        // Timeline is the production-preferred CUDA interop protocol. Binary
-        // semaphores remain a certified compatibility fallback for drivers
-        // that reject external timeline semaphore import/export, or when an
-        // operator explicitly disables the protocol for diagnosis.
-        const bool disable_timeline =
-            std::getenv("CHRONON3D_DISABLE_CUDA_TIMELINE") != nullptr;
-        if (disable_timeline) {
-            throw std::runtime_error(
-                "timeline bridge explicitly disabled via CHRONON3D_DISABLE_CUDA_TIMELINE");
-        }
-        physical.image.cuda_to_vulkan = make_external_timeline_semaphore();
-        physical.image.vulkan_to_cuda = make_external_timeline_semaphore();
-        physical.image.cuda_timeline = true;
-    } catch (const std::exception& error) {
-        if (physical.image.cuda_to_vulkan != VK_NULL_HANDLE) {
-            vkDestroySemaphore(device, physical.image.cuda_to_vulkan, nullptr);
-            physical.image.cuda_to_vulkan = VK_NULL_HANDLE;
-        }
-        if (physical.image.vulkan_to_cuda != VK_NULL_HANDLE) {
-            vkDestroySemaphore(device, physical.image.vulkan_to_cuda, nullptr);
-            physical.image.vulkan_to_cuda = VK_NULL_HANDLE;
-        }
-        spdlog::warn(
-            "[Vulkan] external timeline semaphore unavailable; using binary CUDA bridge: {}",
-            error.what());
-        physical.image.cuda_to_vulkan = make_external_binary_semaphore();
-        physical.image.vulkan_to_cuda = make_external_binary_semaphore();
-        physical.image.cuda_timeline = false;
-    }
+    // make_image() owns the interop invariant: any exportable image gets the
+    // external semaphore pair + generation, so this path and the graph
+    // re-materialization path produce the same contract.
     physical.desc = desc;
     surfaces.surface_bindings.emplace(handle, slot);
     surfaces.note_binding_created();

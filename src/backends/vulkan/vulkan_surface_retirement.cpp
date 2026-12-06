@@ -96,6 +96,14 @@ void VulkanBackend::Impl::retire_unbound_job_persistent_surfaces() {
 
 void VulkanBackend::Impl::reset_cuda_interop_job_state() {
 #ifdef CHRONON3D_ENABLE_CUDA_INTEROP
+    const auto pending = surfaces.cuda_pending_surfaces.size();
+    const auto ready = surfaces.cuda_ready_surfaces.size();
+    const auto export_ready = surfaces.cuda_export_ready_surfaces.size();
+    if (pending != 0 || ready != 0 || export_ready != 0) {
+        spdlog::info(
+            "[cuda-interop] job-end clear pending={} ready={} export_ready={}",
+            pending, ready, export_ready);
+    }
     surfaces.clear_cuda_interop_state();
 #endif
 }

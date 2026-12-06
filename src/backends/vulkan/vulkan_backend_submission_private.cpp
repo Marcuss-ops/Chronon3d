@@ -175,7 +175,10 @@ std::uint64_t VulkanBackend::Impl::submit(bool wait_for_completion) {
             throw std::runtime_error(
                 "[vulkan] CUDA interop semaphores missing for physical slot " +
                 std::to_string(physical_slot) +
-                " (stale handoff from a previous job)");
+                " (ready=" + std::to_string(surfaces.cuda_ready_surfaces.contains(physical_slot)) +
+                " export_ready=" + std::to_string(surfaces.cuda_export_ready_surfaces.contains(physical_slot)) +
+                " exportable=" + std::to_string(image.exportable) +
+                " initialized=" + std::to_string(image.initialized) + ")");
         }
         wait_semaphores.push_back(image.cuda_to_vulkan);
         // Reused encoder surfaces can be cleared/copied by transfer before
@@ -204,7 +207,10 @@ std::uint64_t VulkanBackend::Impl::submit(bool wait_for_completion) {
             throw std::runtime_error(
                 "[vulkan] CUDA interop semaphores missing for physical slot " +
                 std::to_string(physical_slot) +
-                " (stale handoff from a previous job)");
+                " (ready=" + std::to_string(surfaces.cuda_ready_surfaces.contains(physical_slot)) +
+                " export_ready=" + std::to_string(surfaces.cuda_export_ready_surfaces.contains(physical_slot)) +
+                " exportable=" + std::to_string(image.exportable) +
+                " initialized=" + std::to_string(image.initialized) + ")");
         }
         signal_semaphores.push_back(image.vulkan_to_cuda);
         const auto value = image.cuda_timeline

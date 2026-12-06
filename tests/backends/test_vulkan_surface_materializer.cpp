@@ -104,6 +104,8 @@ Handle fake_vk_handle(std::uintptr_t value) {
 
 struct FakeImage {
     VkImage image{VK_NULL_HANDLE};
+    VkSemaphore cuda_to_vulkan{VK_NULL_HANDLE};
+    VkSemaphore vulkan_to_cuda{VK_NULL_HANDLE};
     std::uint32_t width{0};
     std::uint32_t height{0};
     bool exportable{false};
@@ -132,6 +134,12 @@ struct FakeSurfaceOwner {
                     VkFormat) {
         ++make_count;
         image.image = fake_vk_handle<VkImage>(make_count);
+        image.cuda_to_vulkan = exportable
+            ? fake_vk_handle<VkSemaphore>(0xC0DE0000u + make_count)
+            : VK_NULL_HANDLE;
+        image.vulkan_to_cuda = exportable
+            ? fake_vk_handle<VkSemaphore>(0xBEEF0000u + make_count)
+            : VK_NULL_HANDLE;
         image.width = width;
         image.height = height;
         image.exportable = exportable;
@@ -166,6 +174,13 @@ runtime::SurfaceDesc test_desc(std::uint32_t width = 32,
         runtime::ColorMetadata{});
 }
 
+runtime::SurfaceDesc test_exportable_desc(std::uint32_t width = 32,
+                                          std::uint32_t height = 24) {
+    auto desc = test_desc(width, height);
+    desc.residency.exportable = true;
+    return desc;
+}
+
 } // namespace
 
 TEST_SUITE("VulkanSurfaceMaterializer") {
@@ -173,6 +188,10 @@ TEST_SUITE("VulkanSurfaceMaterializer") {
 #ifdef CHRONON3D_ENABLE_CUDA_INTEROP
 TEST_CASE("CUDA handoffs remain pending until their own surface is recorded") {
     VulkanSurfaceAuthority<FakeImage, FakeSurfaceOwner> authority;
+    FakeSurfaceOwner owner;
+    authority.owner_ = &owner;
+    authority.bind(0xC60001u, 11, test_exportable_desc());
+    authority.bind(0xC60002u, 12, test_exportable_desc());
     authority.cuda_pending_surfaces.insert(11);
     authority.cuda_pending_surfaces.insert(12);
 
@@ -190,6 +209,43 @@ TEST_CASE("CUDA handoffs remain pending until their own surface is recorded") {
     CHECK(authority.acquire_pending_cuda_surface(12));
     CHECK(authority.cuda_pending_surfaces.empty());
     CHECK(authority.cuda_ready_surfaces.contains(12));
+}
+
+TEST_CASE("a pending handoff on a rebuilt non-exportable slot is dropped") {
+    // Mid-job regression: releasing an old slot can hand its id to a plain
+    // graph surface while cuda_pending_surfaces still names it. Acquiring that
+    // id must not mark the new image ready (its semaphores are null).
+    VulkanSurfaceAuthority<FakeImage, FakeSurfaceOwner> authority;
+    FakeSurfaceOwner owner;
+    authority.owner_ = &owner;
+    constexpr std::size_t rebuilt_slot = 21;
+    authority.bind(0xC70001u, rebuilt_slot, test_desc());
+    authority.cuda_pending_surfaces.insert(rebuilt_slot);
+
+    CHECK_FALSE(authority.acquire_pending_cuda_surface(rebuilt_slot));
+    CHECK(authority.cuda_pending_surfaces.empty());
+    CHECK(authority.cuda_ready_surfaces.empty());
+}
+
+TEST_CASE("the prune retains a surface with an unconsumed CUDA import") {
+    // Destroying an imported surface before Vulkan acquires it leaves the id
+    // in cuda_pending_surfaces and frees memory CUDA may still be writing.
+    VulkanSurfaceAuthority<FakeImage, FakeSurfaceOwner> authority;
+    FakeSurfaceOwner owner;
+    authority.owner_ = &owner;
+    constexpr std::size_t pending_slot = 31;
+    authority.bind(0xC80001u, pending_slot, test_exportable_desc());
+    authority.cuda_pending_surfaces.insert(pending_slot);
+    authority.surface_bindings.erase(0xC80001u);
+
+    authority.prune_unused_slots(0);
+    CHECK(authority.physical_surfaces.contains(pending_slot));
+
+    // The job-end drain releases the handoff, after which the prune reclaims
+    // the slot: retention is bounded by the job, not a leak.
+    authority.clear_cuda_interop_state();
+    authority.prune_unused_slots(0);
+    CHECK_FALSE(authority.physical_surfaces.contains(pending_slot));
 }
 
 TEST_CASE("job-end drain clears stale CUDA handoff bookkeeping") {

@@ -91,6 +91,44 @@ void VulkanBackend::Impl::make_image(Image& target,
     target.exportable = exportable;
     // Fresh backing storage was never handed to CUDA yet.
     target.export_handed_off = false;
+#ifdef CHRONON3D_ENABLE_CUDA_INTEROP
+    if (exportable) {
+        // Invariant: an exportable image always owns the external handoff
+        // pair and its generation. Registry descriptors keep
+        // residency.exportable=true, so ensure()/materialize() can rebuild a
+        // native encode target without going through
+        // create_cuda_external_surface. Creating the semaphores only there
+        // left the rebuilt image exportable-but-null, and submit_batch then
+        // pushed VK_NULL_HANDLE into vkQueueSubmit.
+        target.interop_generation = std::make_shared<InteropGeneration>();
+        try {
+            const bool disable_timeline =
+                std::getenv("CHRONON3D_DISABLE_CUDA_TIMELINE") != nullptr;
+            if (disable_timeline) {
+                throw std::runtime_error(
+                    "timeline bridge explicitly disabled via CHRONON3D_DISABLE_CUDA_TIMELINE");
+            }
+            target.cuda_to_vulkan = make_external_timeline_semaphore();
+            target.vulkan_to_cuda = make_external_timeline_semaphore();
+            target.cuda_timeline = true;
+        } catch (const std::exception& error) {
+            if (target.cuda_to_vulkan != VK_NULL_HANDLE) {
+                vkDestroySemaphore(device, target.cuda_to_vulkan, nullptr);
+                target.cuda_to_vulkan = VK_NULL_HANDLE;
+            }
+            if (target.vulkan_to_cuda != VK_NULL_HANDLE) {
+                vkDestroySemaphore(device, target.vulkan_to_cuda, nullptr);
+                target.vulkan_to_cuda = VK_NULL_HANDLE;
+            }
+            spdlog::warn(
+                "[Vulkan] external timeline semaphore unavailable; using binary CUDA bridge: {}",
+                error.what());
+            target.cuda_to_vulkan = make_external_binary_semaphore();
+            target.vulkan_to_cuda = make_external_binary_semaphore();
+            target.cuda_timeline = false;
+        }
+    }
+#endif
 }
 
 void VulkanBackend::Impl::ensure_images(std::uint32_t width,
