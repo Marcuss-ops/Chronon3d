@@ -1496,6 +1496,61 @@ chronon3d::Scene SceneMaterializer::materialize_impl(
                             .amount = effect.warp_amount,
                             .radius = effect.warp_radius});
                         break;
+                    case EffectKind::Twirl:
+                        builder.effect(TwirlParams{
+                            .center = Vec2{effect.warp_center[0], effect.warp_center[1]},
+                            .angle_degrees = effect.warp_angle,
+                            .radius = effect.warp_radius,
+                            .falloff = effect.warp_falloff});
+                        break;
+                    case EffectKind::Ripple:
+                        builder.effect(RippleParams{
+                            .center = Vec2{effect.warp_center[0], effect.warp_center[1]},
+                            .radius = effect.warp_radius,
+                            .wave_speed = effect.warp_speed,
+                            .width = effect.warp_width,
+                            .wave_height = effect.warp_height,
+                            .damping = effect.warp_damping});
+                        break;
+                    case EffectKind::WaveWarp:
+                        builder.effect(WaveWarpParams{
+                            .type = static_cast<WaveWarpParams::WaveType>(effect.wave_type),
+                            .direction = Vec2{effect.warp_direction[0], effect.warp_direction[1]},
+                            .amplitude = effect.amount,
+                            .wavelength = effect.warp_wavelength,
+                            .speed = effect.warp_speed,
+                            .phase = effect.warp_phase});
+                        break;
+                    case EffectKind::TurbulentDisplace:
+                        builder.effect(TurbulentDisplaceParams{
+                            .amount = effect.amount,
+                            .size = effect.warp_size,
+                            .evolution = effect.warp_evolution,
+                            .evolution_speed = effect.warp_speed,
+                            .complexity = effect.warp_complexity});
+                        break;
+                    case EffectKind::RadialBlur:
+                        builder.effect(RadialBlurParams{
+                            .center = Vec2{effect.radial_center[0], effect.radial_center[1]},
+                            .amount = effect.radial_amount,
+                            .render_samples = effect.radial_render_samples,
+                            .preview_samples = effect.radial_preview_samples});
+                        break;
+                    case EffectKind::Echo:
+                        builder.effect(EchoParams{
+                            .echoes = effect.echoes,
+                            .decay = effect.decay,
+                            .time_offset_frames = effect.time_offset_frames});
+                        break;
+                    case EffectKind::Halation:
+                        builder.effect(HalationParams{
+                            .threshold = effect.halation_threshold,
+                            .softness = effect.halation_softness,
+                            .radius_px = effect.halation_radius,
+                            .intensity = effect.halation_intensity,
+                            .tint = Color{effect.halation_tint[0], effect.halation_tint[1],
+                                          effect.halation_tint[2], effect.halation_tint[3]}});
+                        break;
                     default:
                         // An effect this lane cannot materialize used to vanish
                         // without a trace: the layer rendered as if the effect
