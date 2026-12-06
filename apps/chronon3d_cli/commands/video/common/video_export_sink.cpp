@@ -127,6 +127,23 @@ void run_encoder_sink_thread_impl(const EncoderSinkContext& ctx) {
                         kFrameQueueStallTimeout).count());
                 ctx.writer_failed.store(true, std::memory_order_release);
                 ctx.queue.fail();
+                if (ctx.execution_context) {
+                    ctx.execution_context->render_aborted.store(
+                        true, std::memory_order_release);
+                    if (ctx.execution_context->on_render_abort) {
+                        try {
+                            ctx.execution_context->on_render_abort(
+                                "render frame queue made no progress; "
+                                "aborting the render");
+                        } catch (const std::exception& e) {
+                            spdlog::error(
+                                "[video] render abort hook failed: {}", e.what());
+                        } catch (...) {
+                            spdlog::error(
+                                "[video] render abort hook failed: unknown");
+                        }
+                    }
+                }
                 if (ctx.cancellation_token) ctx.cancellation_token->cancel();
                 break;
             }

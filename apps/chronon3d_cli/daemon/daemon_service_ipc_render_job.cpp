@@ -48,6 +48,7 @@ ipc::Reply DaemonService::handle_render_job_request(
                 single_job_guard = std::shared_lock<std::shared_mutex>(
                     m_render_batch_domain_mutex);
             }
+            std::uint64_t job_attempt = 0;
             if (!job_id.empty()) {
                 const auto admission = begin_job_status(job_id);
                 if (admission.verdict == JobAdmission::AlreadyCompleted) {
@@ -60,17 +61,18 @@ ipc::Reply DaemonService::handle_render_job_request(
                 if (admission.verdict != JobAdmission::Admitted) {
                     return ipc::Reply{ipc::Status::BadRequest, admission.message};
                 }
+                job_attempt = admission.attempt;
             }
             const auto normalized = runtime::job::normalize_render_job(
                 job_request, runtime::job::RuntimeCapabilities{m_backend});
             if (!normalized) {
                 update_job_status(job_id, JobState::Failed,
-                                  normalized.error().message);
+                                  normalized.error().message, job_attempt);
                 return ipc::Reply{ipc::Status::BadRequest,
                                   "RENDER_JOB normalization failed: " +
                                       normalized.error().message};
             }
-            update_job_status(job_id, JobState::Prepared, "normalized");
+            update_job_status(job_id, JobState::Prepared, "normalized", job_attempt);
             const auto& resolved = normalized.value();
             const auto& canon = resolved.execution;
             const auto job_started_at = profiling::now();
@@ -84,7 +86,8 @@ ipc::Reply DaemonService::handle_render_job_request(
                 auto& preparer = render_job_preparer();
                 if (!preparer) {
                     update_job_status(job_id, JobState::Failed,
-                                      "render job preparation unavailable");
+                                      "render job preparation unavailable",
+                                      job_attempt);
                     return ipc::Reply{ipc::Status::NotFound,
                         "RENDER_JOB unavailable: render group not compiled"};
                 }
@@ -105,7 +108,7 @@ ipc::Reply DaemonService::handle_render_job_request(
                         preparation_error = "render plan preparation failed";
                     }
                     update_job_status(job_id, JobState::Failed,
-                                      preparation_error);
+                                      preparation_error, job_attempt);
                     return ipc::Reply{ipc::Status::BadRequest,
                         "RENDER_JOB plan preparation failed: " + preparation_error};
                 }
@@ -136,7 +139,8 @@ ipc::Reply DaemonService::handle_render_job_request(
                 case PlanDimensions::Unreadable:
                     // AUDIT §6 — fail closed instead of charging 1920x1080.
                     update_job_status(job_id, JobState::Failed,
-                                      "plan file unreadable; canvas dimensions unknown");
+                                      "plan file unreadable; canvas dimensions unknown",
+                                      job_attempt);
                     return ipc::Reply{
                         ipc::Status::Error,
                         "RENDER_JOB rejected: plan file unreadable, canvas "
@@ -196,7 +200,7 @@ ipc::Reply DaemonService::handle_render_job_request(
                 concurrency.peak_footprints_that_fit, concurrency.reason);
             if (!admission->admitted()) {
                 update_job_status(job_id, JobState::Failed,
-                                  admission->failure_reason());
+                                  admission->failure_reason(), job_attempt);
                 if (std::string_view{admission->failure_reason()} ==
                     "daemon is shutting down") {
                     return ipc::Reply{ipc::Status::Shutdown,
@@ -209,7 +213,7 @@ ipc::Reply DaemonService::handle_render_job_request(
 
             auto reservation = admission->take_reservation();
             const auto daemon_admission_wait_ms = admission->wait_ms();
-            update_job_status(job_id, JobState::Running, "rendering");
+            update_job_status(job_id, JobState::Running, "rendering", job_attempt);
             const auto reserved_device = reservation.device();
             spdlog::debug("[daemon] RENDER_JOB placed on device {} (native_nvenc={}, vram_est={}MB)",
                           reserved_device, native_nvenc, estimated_vram / (1024 * 1024));
@@ -217,7 +221,22 @@ ipc::Reply DaemonService::handle_render_job_request(
             // Publish the frame counters before dispatch: the render loop
             // advances them and the separate GET_JOB_STATUS connection reads
             // them while this RENDER_JOB is still blocking.
-            attach_job_progress(job_id, video_execution);
+            attach_job_progress(job_id, video_execution, job_attempt);
+            if (job_attempt != 0) {
+                // The stall watchdog runs on the writer thread while this
+                // handler may be blocked inside the native backend. Publish
+                // the terminal state from that thread so a retry is admitted
+                // instead of being rejected as a duplicate 'running' job.
+                video_execution->on_render_abort =
+                    [this, job_id, job_attempt](std::string_view reason) {
+                        spdlog::error(
+                            "[daemon] RENDER_JOB '{}' aborted: {}",
+                            job_id, reason);
+                        update_job_status(job_id, JobState::Failed,
+                                          std::string{reason}, job_attempt);
+                        m_admission_cv.notify_all();
+                    };
+            }
             video_execution->device_scheduler = &m_device_scheduler;
             // Receipt deferral (TICKET-OVERLAY-THROUGHPUT fix 1): the job
             // layer hands the assembled receipt step back here instead of
@@ -273,15 +292,31 @@ ipc::Reply DaemonService::handle_render_job_request(
                                   std::string{"RENDER_JOB failed: "} + e.what()};
             }
 
-            if (video_execution->persistent_render_state) {
+            const bool job_succeeded =
+                reply.status == ipc::Status::Ok &&
+                !video_execution->render_aborted.load(std::memory_order_acquire);
+            if (job_succeeded) {
+                if (video_execution->persistent_render_state) {
+                    std::lock_guard lock(m_video_render_states_mutex);
+                    m_video_render_states.insert_or_assign(
+                        reserved_device, video_execution->persistent_render_state);
+                }
+            } else if (video_execution->persistent_render_state) {
+                // A failed or aborted render may leave EGL/Vulkan state that
+                // the next job must never adopt: drop the per-device warm
+                // state and rebuild it cold (ticket 21).
                 std::lock_guard lock(m_video_render_states_mutex);
-                m_video_render_states.insert_or_assign(
-                    reserved_device, video_execution->persistent_render_state);
+                m_video_render_states.erase(reserved_device);
+                video_execution->persistent_render_state.reset();
+                spdlog::warn(
+                    "[daemon] dropped persistent render state for device {} "
+                    "after a failed/aborted job",
+                    reserved_device);
             }
 
             // Release execution context and reservation to return credits immediately
             video_execution.reset();
-            clear_job_progress(job_id);
+            clear_job_progress(job_id, job_attempt);
 
             // Wake any pending job waiting in admission
             m_admission_cv.notify_all();
@@ -306,7 +341,7 @@ ipc::Reply DaemonService::handle_render_job_request(
 
             update_job_status(job_id,
                 reply.status == ipc::Status::Ok ? JobState::Completed : JobState::Failed,
-                reply.message);
+                reply.message, job_attempt);
 
             return reply;
 }

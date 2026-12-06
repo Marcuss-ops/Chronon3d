@@ -129,6 +129,10 @@ public:
         /// starts and cleared on a terminal state; GET_JOB_STATUS reads the
         /// atomics so a long native render stays observable.
         std::shared_ptr<media::VideoJobExecutionContext> progress;
+        /// Monotonic per-job-id attempt. A failed job may be retried while
+        /// the old request is still unwinding; terminal updates from that
+        /// attempt must never overwrite the retry's record.
+        std::uint64_t attempt{0};
     };
     /// Admission verdict for a RENDER_JOB job id. The id is a CONTENT key
     /// (derived from the deterministic plan), while a submission is an
@@ -139,6 +143,8 @@ public:
     struct JobAdmissionResult {
         JobAdmission verdict{JobAdmission::Admitted};
         std::string message;
+        /// Attempt this admission created (0 when no job id was supplied).
+        std::uint64_t attempt{0};
     };
 
     DaemonService(const CompositionRegistry& registry, DaemonOptions options);
@@ -179,10 +185,11 @@ private:
     [[nodiscard]] JobAdmissionResult begin_job_status(std::string_view job_id);
     void attach_job_progress(
         std::string_view job_id,
-        std::shared_ptr<media::VideoJobExecutionContext> progress);
-    void clear_job_progress(std::string_view job_id);
+        std::shared_ptr<media::VideoJobExecutionContext> progress,
+        std::uint64_t attempt);
+    void clear_job_progress(std::string_view job_id, std::uint64_t attempt);
     void update_job_status(std::string_view job_id, JobState state,
-                           std::string message);
+                           std::string message, std::uint64_t attempt);
     [[nodiscard]] std::shared_ptr<SoftwareRenderer> warm_renderer_for_device(
         runtime::DeviceId device);
     [[nodiscard]] std::string format_cache_stats() const;

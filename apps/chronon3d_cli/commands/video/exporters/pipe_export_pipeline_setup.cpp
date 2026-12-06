@@ -573,6 +573,7 @@ std::unique_ptr<PipeExportSession> setup_pipe_export_session(
         .encoder = *session->encoder,
         .renderer = sw_renderer,
         .counters = sw_renderer ? sw_renderer->counters() : &session->direct_yuv_session->counters,
+        .execution_context = session->execution_context.get(),
         .hot_path_mode = opts.gpu_hot_path_mode,
         .execution_plan = session->execution_plan,
         .raw_file_sink = opts.sink.sink_type == VideoSinkType::RawFile,

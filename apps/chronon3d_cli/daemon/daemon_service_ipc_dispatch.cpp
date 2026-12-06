@@ -56,16 +56,17 @@ DaemonService::JobAdmissionResult DaemonService::begin_job_status(std::string_vi
     std::lock_guard lock(m_job_status_mutex);
     const std::string id{job_id};
     const auto [it, inserted] = m_job_statuses.try_emplace(
-        id, JobStatusRecord{JobState::Prepared, "prepared"});
+        id, JobStatusRecord{JobState::Prepared, "prepared", nullptr, 1});
     if (inserted) {
-        return JobAdmissionResult{JobAdmission::Admitted, {}};
+        return JobAdmissionResult{JobAdmission::Admitted, {}, it->second.attempt};
     }
     switch (it->second.state) {
     case JobState::Prepared:
     case JobState::Running:
         return JobAdmissionResult{JobAdmission::Busy,
             "RENDER_JOB duplicate active job_id '" + id +
-                "' (state=running); wait for it or retry after it fails"};
+                "' (state=running); wait for it or retry after it fails",
+            it->second.attempt};
     case JobState::Completed:
         // A completed content-addressed job is a CACHE HIT, not an error.
         // The record already holds the successful reply (update_job_status
@@ -73,35 +74,41 @@ DaemonService::JobAdmissionResult DaemonService::begin_job_status(std::string_vi
         // exact payload and the caller reuses the certified artifact instead
         // of failing a job that has nothing left to render.
         return JobAdmissionResult{JobAdmission::AlreadyCompleted,
-            it->second.message};
+            it->second.message, it->second.attempt};
     case JobState::Failed:
         // The retained entry is the record of the PREVIOUS attempt, not an
         // admission decision. Drop it from the terminal ring and let the
         // retry run; the failure message is preserved in the reply of the
-        // call that failed and in the daemon log.
+        // call that failed and in the daemon log. The attempt increments so
+        // a late terminal update from the old request cannot overwrite the
+        // retry's lifecycle record.
         std::erase(m_terminal_job_history, id);
-        it->second = JobStatusRecord{JobState::Prepared, "retry after failed attempt"};
-        return JobAdmissionResult{JobAdmission::Admitted, {}};
+        it->second = JobStatusRecord{JobState::Prepared,
+            "retry after failed attempt", nullptr, it->second.attempt + 1};
+        return JobAdmissionResult{JobAdmission::Admitted, {}, it->second.attempt};
     }
     return JobAdmissionResult{JobAdmission::Busy,
-        "RENDER_JOB duplicate job_id '" + id + "' in an unknown state"};
+        "RENDER_JOB duplicate job_id '" + id + "' in an unknown state",
+        it->second.attempt};
 }
 
 void DaemonService::attach_job_progress(
     std::string_view job_id,
-    std::shared_ptr<media::VideoJobExecutionContext> progress) {
+    std::shared_ptr<media::VideoJobExecutionContext> progress,
+    std::uint64_t attempt) {
     if (job_id.empty() || !progress) return;
     std::lock_guard lock(m_job_status_mutex);
     const auto it = m_job_statuses.find(job_id);
-    if (it == m_job_statuses.end()) return;
+    if (it == m_job_statuses.end() || it->second.attempt != attempt) return;
     it->second.progress = std::move(progress);
 }
 
-void DaemonService::clear_job_progress(std::string_view job_id) {
+void DaemonService::clear_job_progress(
+    std::string_view job_id, std::uint64_t attempt) {
     if (job_id.empty()) return;
     std::lock_guard lock(m_job_status_mutex);
     const auto it = m_job_statuses.find(job_id);
-    if (it == m_job_statuses.end()) return;
+    if (it == m_job_statuses.end() || it->second.attempt != attempt) return;
     // Do not extend the execution context past its render: it may still own
     // device credits, and the receipt step deliberately runs after they are
     // released.
@@ -109,16 +116,18 @@ void DaemonService::clear_job_progress(std::string_view job_id) {
 }
 
 void DaemonService::update_job_status(
-    std::string_view job_id, JobState state, std::string message) {
+    std::string_view job_id, JobState state, std::string message,
+    std::uint64_t attempt) {
     if (job_id.empty()) return;
     std::lock_guard lock(m_job_status_mutex);
     const auto it = m_job_statuses.find(job_id);
-    if (it == m_job_statuses.end()) return;
+    if (it == m_job_statuses.end() || it->second.attempt != attempt) return;
     // A lifecycle transition (Prepared → Running) must not drop the counters
     // the render loop has already published. A terminal state ends the
     // watchdog's interest in them, so it releases the execution context.
     auto progress = std::move(it->second.progress);
-    it->second = JobStatusRecord{state, std::move(message), std::move(progress)};
+    it->second = JobStatusRecord{state, std::move(message),
+                                 std::move(progress), attempt};
     if (state != JobState::Completed && state != JobState::Failed) return;
     it->second.progress.reset();
 

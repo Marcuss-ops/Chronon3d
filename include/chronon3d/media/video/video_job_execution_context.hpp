@@ -116,6 +116,14 @@ struct VideoJobExecutionContext {
     /// liveness signal, never an invented frame position.
     std::atomic<std::int64_t> frames_done{0};
     std::atomic<std::int64_t> frames_total{0};
+    /// Daemon abort sink. Invoked from the writer thread when the render
+    /// frame queue stalls and the job is abandoned: the request handler may
+    /// be blocked inside the native backend and unable to publish a terminal
+    /// state, so the daemon must mark the attempt failed from here.
+    std::function<void(std::string_view)> on_render_abort;
+    /// True once the stall watchdog abandoned this attempt. A daemon must not
+    /// retain the GPU state of an aborted render for the next job.
+    std::atomic<bool> render_aborted{false};
     /// CPU image-cache population performed before daemon execution admission.
     /// The exporter folds it into prepare timings so overlapped work remains
     /// visible in per-job receipts and sidecars.

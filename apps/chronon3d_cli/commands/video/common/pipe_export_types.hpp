@@ -103,6 +103,10 @@ struct EncoderSinkContext {
     IVideoEncoder& encoder;
     SoftwareRenderer* renderer{nullptr};
     RenderCounters* counters{nullptr};
+    /// Daemon-visible job context. The stall watchdog publishes the abort
+    /// here so a retry is admitted even while the request handler is still
+    /// unwinding inside the native backend.
+    media::VideoJobExecutionContext* execution_context{nullptr};
     GpuHotPathMode hot_path_mode{GpuHotPathMode::Auto};
     std::optional<media::VideoExecutionPlan> execution_plan;
     bool raw_file_sink{false};

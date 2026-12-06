@@ -716,6 +716,202 @@ TEST_CASE("daemon runs the deferred receipt step after releasing the render lane
     preparer = std::move(previous_preparer);
 }
 
+TEST_CASE("daemon admits a retry after the stall watchdog aborts a running job") {
+    using namespace std::chrono_literals;
+
+    // The writer-thread watchdog is the only thread alive when a native
+    // render stalls. Before the abort hook the request handler was the sole
+    // terminal-state writer, so the job stayed 'running' forever and every
+    // retry was rejected as a duplicate. The hook publishes Failed from the
+    // watchdog; the retry then runs as a new attempt, and the old attempt's
+    // late terminal update must not overwrite it.
+    const auto suffix = std::to_string(static_cast<long>(CHRONON3D_GETPID()));
+    const auto socket_path = std::filesystem::temp_directory_path() /
+        ("chronon3d-daemon-abort-retry-" + suffix + ".sock");
+    const auto plan_path = std::filesystem::temp_directory_path() /
+        ("chronon3d-daemon-abort-retry-" + suffix + ".json");
+    const auto output_path = std::filesystem::temp_directory_path() /
+        ("chronon3d-daemon-abort-retry-" + suffix + ".png");
+    {
+        std::ofstream plan(plan_path);
+        REQUIRE(plan.is_open());
+        plan << R"({"schema":"chronon.render-plan.v2","version":2,"job_id":"daemon-abort-retry-test","canvas":{"width":64,"height":64,"fps_num":30,"fps_den":1,"duration_frames":1},"layers":[{"id":"bg","type":"color","color":[0,0,0,1],"size":[64,64],"start_frame":0,"duration_frames":1}],"output":{"path":"unused.png","format":"png"}})";
+    }
+
+    chronon3d::CompositionRegistry registry;
+    chronon3d::cli::DaemonOptions options;
+    options.backend = "software";
+    chronon3d::cli::DaemonService service(registry, std::move(options));
+
+    auto& dispatcher = chronon3d::cli::render_job_dispatcher();
+    auto previous_dispatcher = std::move(dispatcher);
+    auto& preparer = chronon3d::cli::render_job_preparer();
+    auto previous_preparer = std::move(preparer);
+    preparer = make_test_preparer();
+
+    std::mutex state_mutex;
+    std::condition_variable state_cv;
+    std::atomic<unsigned> dispatch_count{0};
+    bool abort_published = false;
+    bool retry_dispatched = false;
+    bool allow_old_attempt_to_finish = false;
+
+    dispatcher = [&](const chronon3d::runtime::job::NormalizedRenderJob&,
+                     std::shared_ptr<chronon3d::SoftwareRenderer>,
+                     std::shared_ptr<chronon3d::media::VideoJobExecutionContext>
+                         video_execution,
+                     std::shared_ptr<chronon3d::cli::PreparedRenderPlanContext>) -> Reply {
+        if (dispatch_count.fetch_add(1, std::memory_order_relaxed) == 0) {
+            REQUIRE(video_execution);
+            REQUIRE(video_execution->on_render_abort);
+            video_execution->on_render_abort(
+                "render frame queue made no progress; aborting the render");
+            video_execution->render_aborted.store(true, std::memory_order_release);
+            // The daemon runs this after releasing the admission lock. Block
+            // the old attempt's terminal update here so the retry can occupy
+            // the same job id first.
+            video_execution->receipt_deferral([&] {
+                std::unique_lock lock(state_mutex);
+                state_cv.wait(lock, [&] {
+                    return allow_old_attempt_to_finish;
+                });
+            });
+            {
+                std::lock_guard lock(state_mutex);
+                abort_published = true;
+            }
+            state_cv.notify_all();
+            return Reply{Status::Error, "simulated stall"};
+        }
+        {
+            std::lock_guard lock(state_mutex);
+            retry_dispatched = true;
+        }
+        state_cv.notify_all();
+        return Reply{Status::Ok, "retry completed"};
+    };
+
+    std::thread daemon_thread([&service, &socket_path] {
+        service.run_socket(socket_path.string());
+    });
+
+    UnixSocketClient client_a;
+    UnixSocketClient client_b;
+    UnixSocketClient status_client;
+    bool connected = false;
+    for (int attempt = 0; attempt < 200 && !connected; ++attempt) {
+        if (std::filesystem::exists(socket_path)) {
+            try {
+                client_a.connect(socket_path.string());
+                client_b.connect(socket_path.string());
+                status_client.connect(socket_path.string());
+                connected = true;
+            } catch (const std::system_error&) {
+                // The socket inode may appear just before listen() completes.
+            }
+        }
+        if (!connected) std::this_thread::sleep_for(10ms);
+    }
+
+    std::optional<Reply> first_reply;
+    std::optional<Reply> retry_reply;
+    std::optional<Reply> failed_status;
+    std::optional<Reply> completed_status;
+    std::optional<Reply> shutdown;
+    if (connected) {
+        const auto make_payload = [&](std::string_view job_id) {
+            return nlohmann::json{
+                {"job_id", job_id},
+                {"plan_path", plan_path.generic_string()},
+                {"output", output_path.generic_string()},
+                {"range_enabled", true},
+                {"first_frame", 0},
+                {"last_frame", 0},
+                {"output_spec", {{"width", 64}, {"height", 64},
+                                  {"encoder_backend", "pipe"},
+                                  {"gpu_hot_path_mode", "auto"}}},
+                {"execution_requirements", {{"gpu_required", false},
+                                            {"cpu_fallback_allowed", true},
+                                            {"composition_required", false},
+                                            {"video_source_required", false},
+                                            {"packet_copy_allowed", true}}}
+            }.dump();
+        };
+        constexpr std::string_view job_id = "daemon-abort-retry";
+        std::thread first_client([&] {
+            first_reply = client_a.request(Command::RenderJob,
+                                           make_payload(job_id));
+        });
+        bool aborted = false;
+        {
+            std::unique_lock lock(state_mutex);
+            aborted = state_cv.wait_for(lock, 5s, [&] {
+                return abort_published;
+            });
+        }
+        REQUIRE(aborted);
+        failed_status = status_client.request(
+            Command::GetJobStatus, std::string{job_id});
+        std::thread retry_client([&] {
+            retry_reply = client_b.request(Command::RenderJob,
+                                           make_payload(job_id));
+        });
+        bool retried = false;
+        {
+            std::unique_lock lock(state_mutex);
+            retried = state_cv.wait_for(lock, 5s, [&] {
+                return retry_dispatched;
+            });
+        }
+        {
+            std::lock_guard lock(state_mutex);
+            allow_old_attempt_to_finish = true;
+        }
+        state_cv.notify_all();
+        first_client.join();
+        retry_client.join();
+        completed_status = status_client.request(
+            Command::GetJobStatus, std::string{job_id});
+        shutdown = client_a.request(Command::Shutdown);
+        CHECK(retried);
+    }
+
+    client_a.close();
+    client_b.close();
+    status_client.close();
+    if (daemon_thread.joinable()) daemon_thread.join();
+    dispatcher = std::move(previous_dispatcher);
+    preparer = std::move(previous_preparer);
+    std::error_code ignored;
+    std::filesystem::remove(plan_path, ignored);
+    std::filesystem::remove(output_path, ignored);
+    std::filesystem::remove(socket_path, ignored);
+
+    REQUIRE(connected);
+    REQUIRE(first_reply.has_value());
+    CHECK(first_reply->status == Status::Error);
+    CHECK(first_reply->message == "simulated stall");
+    REQUIRE(failed_status.has_value());
+    CHECK(failed_status->status == Status::Ok);
+    CHECK(failed_status->message.find("\"state\":\"failed\"") !=
+          std::string::npos);
+    CHECK(failed_status->message.find("made no progress") !=
+          std::string::npos);
+    REQUIRE(retry_reply.has_value());
+    CHECK(retry_reply->status == Status::Ok);
+    CHECK(retry_reply->message == "retry completed");
+    REQUIRE(completed_status.has_value());
+    CHECK(completed_status->status == Status::Ok);
+    CHECK(completed_status->message.find("\"state\":\"completed\"") !=
+          std::string::npos);
+    // The late Failed update from attempt 1 must not clobber attempt 2.
+    CHECK(completed_status->message.find("simulated stall") == std::string::npos);
+    CHECK(completed_status->message.find("retry completed") !=
+          std::string::npos);
+    REQUIRE(shutdown.has_value());
+    CHECK(shutdown->status == Status::Shutdown);
+}
+
 TEST_CASE("daemon startup diagnostic reports resolved lane") {
     chronon3d::Config config = chronon3d::Config::from_environment();
     config.set_backend_preference(chronon3d::graph::BackendPreference::Software);
