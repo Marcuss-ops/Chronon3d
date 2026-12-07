@@ -130,6 +130,9 @@ void DaemonService::update_job_status(
                                  std::move(progress), attempt};
     if (state != JobState::Completed && state != JobState::Failed) return;
     it->second.progress.reset();
+    // A duplicate RENDER_JOB may be attached to this attempt (ticket 21);
+    // it replays the terminal record instead of polling or failing.
+    m_job_status_cv.notify_all();
 
     std::erase(m_terminal_job_history, std::string{job_id});
     m_terminal_job_history.emplace_back(job_id);
@@ -143,6 +146,28 @@ void DaemonService::update_job_status(
             m_job_statuses.erase(expired);
         }
     }
+}
+
+ipc::Reply DaemonService::await_job_terminal(std::string_view job_id,
+                                             std::uint64_t attempt) {
+    std::unique_lock lock(m_job_status_mutex);
+    m_job_status_cv.wait(lock, [&] {
+        const auto it = m_job_statuses.find(job_id);
+        return it == m_job_statuses.end() ||
+               it->second.attempt != attempt ||
+               it->second.state == JobState::Completed ||
+               it->second.state == JobState::Failed;
+    });
+    const auto it = m_job_statuses.find(job_id);
+    if (it == m_job_statuses.end() || it->second.attempt != attempt) {
+        return ipc::Reply{ipc::Status::Error,
+            "RENDER_JOB job_id '" + std::string{job_id} +
+                "' completed but its status expired"};
+    }
+    if (it->second.state == JobState::Completed) {
+        return ipc::Reply{ipc::Status::Ok, it->second.message};
+    }
+    return ipc::Reply{ipc::Status::Error, it->second.message};
 }
 
 ipc::Reply DaemonService::ipc_get_job_status(const std::string& job_id) {

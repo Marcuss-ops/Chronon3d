@@ -146,6 +146,7 @@ SoftwareRenderer::SoftwareRenderer(SoftwareRenderer&& other) noexcept
     , m_software_registry(
           std::move(other.m_software_registry))
     , m_session(std::move(other.m_session))
+    , m_backend_generation(other.m_backend_generation)
 {
     other.m_registry = nullptr;
     rebind_execution_context_views();
@@ -166,6 +167,7 @@ SoftwareRenderer::operator=(SoftwareRenderer&& other) noexcept
     m_text_render_resources = std::move(other.m_text_render_resources);
     m_software_registry = std::move(other.m_software_registry);
     m_session        = std::move(other.m_session);
+    m_backend_generation = other.m_backend_generation;
     other.m_registry = nullptr;
     rebind_execution_context_views();
     rebind_moved_renderer_services(*this);

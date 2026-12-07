@@ -21,6 +21,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 // Portability: getpid via <process.h> on Windows (convention: see
 // tests/video/test_native_video_retained_replay.cpp).
@@ -369,6 +370,9 @@ TEST_CASE("daemon socket survives a rejected render job and accepts the next one
             CHECK(queued_plan_prepared_at < first_dispatch_released_at);
             REQUIRE(queued_image_prefetch_ms.has_value());
             CHECK(*queued_image_prefetch_ms > 0.0);
+            // The rejected job was a capability rejection, not a device
+            // failure: its warm session must survive so the next job's
+            // pre-admission image prefetch still has a renderer to use.
             CHECK(image_prefetch_count.load(std::memory_order_relaxed) >= 2);
         } else {
             {
@@ -755,12 +759,14 @@ TEST_CASE("daemon admits a retry after the stall watchdog aborts a running job")
     bool abort_published = false;
     bool retry_dispatched = false;
     bool allow_old_attempt_to_finish = false;
+    std::vector<chronon3d::SoftwareRenderer*> dispatch_renderers;
 
     dispatcher = [&](const chronon3d::runtime::job::NormalizedRenderJob&,
-                     std::shared_ptr<chronon3d::SoftwareRenderer>,
+                     std::shared_ptr<chronon3d::SoftwareRenderer> renderer,
                      std::shared_ptr<chronon3d::media::VideoJobExecutionContext>
                          video_execution,
                      std::shared_ptr<chronon3d::cli::PreparedRenderPlanContext>) -> Reply {
+        dispatch_renderers.push_back(renderer.get());
         if (dispatch_count.fetch_add(1, std::memory_order_relaxed) == 0) {
             REQUIRE(video_execution);
             REQUIRE(video_execution->on_render_abort);
@@ -907,6 +913,165 @@ TEST_CASE("daemon admits a retry after the stall watchdog aborts a running job")
     // The late Failed update from attempt 1 must not clobber attempt 2.
     CHECK(completed_status->message.find("simulated stall") == std::string::npos);
     CHECK(completed_status->message.find("retry completed") !=
+          std::string::npos);
+    // The aborted attempt dropped its warm device session: the retry must
+    // rebuild the renderer instead of adopting the backend that just failed.
+    REQUIRE(dispatch_renderers.size() == 2);
+    CHECK(dispatch_renderers[0] != nullptr);
+    CHECK(dispatch_renderers[1] != nullptr);
+    CHECK(dispatch_renderers[0] != dispatch_renderers[1]);
+    REQUIRE(shutdown.has_value());
+    CHECK(shutdown->status == Status::Shutdown);
+}
+
+TEST_CASE("daemon attaches a duplicate RENDER_JOB to the running attempt") {
+    using namespace std::chrono_literals;
+
+    // A duplicate content-addressed job_id used to be a BadRequest while the
+    // first attempt was running, so an uncertain caller could not recover the
+    // outcome without polling. The daemon now attaches the duplicate to the
+    // running attempt and replays its terminal record (ticket 21).
+    const auto suffix = std::to_string(static_cast<long>(CHRONON3D_GETPID()));
+    const auto socket_path = std::filesystem::temp_directory_path() /
+        ("chronon3d-daemon-attach-" + suffix + ".sock");
+    const auto plan_path = std::filesystem::temp_directory_path() /
+        ("chronon3d-daemon-attach-" + suffix + ".json");
+    const auto output_path = std::filesystem::temp_directory_path() /
+        ("chronon3d-daemon-attach-" + suffix + ".png");
+    {
+        std::ofstream plan(plan_path);
+        REQUIRE(plan.is_open());
+        plan << R"({"schema":"chronon.render-plan.v2","version":2,"job_id":"daemon-attach-test","canvas":{"width":64,"height":64,"fps_num":30,"fps_den":1,"duration_frames":1},"layers":[{"id":"bg","type":"color","color":[0,0,0,1],"size":[64,64],"start_frame":0,"duration_frames":1}],"output":{"path":"unused.png","format":"png"}})";
+    }
+
+    chronon3d::CompositionRegistry registry;
+    chronon3d::cli::DaemonOptions options;
+    options.backend = "software";
+    chronon3d::cli::DaemonService service(registry, std::move(options));
+
+    auto& dispatcher = chronon3d::cli::render_job_dispatcher();
+    auto previous_dispatcher = std::move(dispatcher);
+    auto& preparer = chronon3d::cli::render_job_preparer();
+    auto previous_preparer = std::move(preparer);
+    preparer = make_test_preparer();
+
+    std::mutex gate_mutex;
+    std::condition_variable gate_cv;
+    bool dispatch_started = false;
+    bool release_dispatch = false;
+    std::atomic<unsigned> dispatch_count{0};
+    dispatcher = [&](const chronon3d::runtime::job::NormalizedRenderJob&,
+                     std::shared_ptr<chronon3d::SoftwareRenderer>,
+                     std::shared_ptr<chronon3d::media::VideoJobExecutionContext>,
+                     std::shared_ptr<chronon3d::cli::PreparedRenderPlanContext>) -> Reply {
+        dispatch_count.fetch_add(1, std::memory_order_relaxed);
+        {
+            std::lock_guard lock(gate_mutex);
+            dispatch_started = true;
+        }
+        gate_cv.notify_all();
+        std::unique_lock lock(gate_mutex);
+        gate_cv.wait(lock, [&] { return release_dispatch; });
+        return Reply{Status::Ok, R"({"status":"ok","job":"attached"})"};
+    };
+
+    std::thread daemon_thread([&service, &socket_path] {
+        service.run_socket(socket_path.string());
+    });
+
+    UnixSocketClient first_client;
+    UnixSocketClient duplicate_client;
+    UnixSocketClient control_client;
+    bool connected = false;
+    for (int attempt = 0; attempt < 200 && !connected; ++attempt) {
+        if (std::filesystem::exists(socket_path)) {
+            try {
+                first_client.connect(socket_path.string());
+                duplicate_client.connect(socket_path.string());
+                control_client.connect(socket_path.string());
+                connected = true;
+            } catch (const std::system_error&) {
+                // The socket inode may appear just before listen() completes.
+            }
+        }
+        if (!connected) std::this_thread::sleep_for(10ms);
+    }
+
+    const auto make_payload = [&] {
+        return nlohmann::json{
+            {"job_id", "daemon-attach"},
+            {"plan_path", plan_path.generic_string()},
+            {"output", output_path.generic_string()},
+            {"range_enabled", true},
+            {"first_frame", 0},
+            {"last_frame", 0},
+            {"output_spec", {{"width", 64}, {"height", 64},
+                              {"encoder_backend", "pipe"},
+                              {"gpu_hot_path_mode", "auto"}}},
+            {"execution_requirements", {{"gpu_required", false},
+                                        {"cpu_fallback_allowed", true},
+                                        {"composition_required", false},
+                                        {"video_source_required", false},
+                                        {"packet_copy_allowed", true}}}
+        }.dump();
+    };
+
+    std::optional<Reply> first_reply;
+    std::optional<Reply> duplicate_reply;
+    std::optional<Reply> completed_status;
+    std::optional<Reply> shutdown;
+    std::atomic<bool> duplicate_returned{false};
+    if (connected) {
+        std::thread first_thread([&] {
+            first_reply = first_client.request(Command::RenderJob, make_payload());
+        });
+        bool started = false;
+        {
+            std::unique_lock lock(gate_mutex);
+            started = gate_cv.wait_for(lock, 5s, [&] { return dispatch_started; });
+        }
+        REQUIRE(started);
+        std::thread duplicate_thread([&] {
+            duplicate_reply = duplicate_client.request(Command::RenderJob,
+                                                       make_payload());
+            duplicate_returned.store(true, std::memory_order_release);
+        });
+        std::this_thread::sleep_for(250ms);
+        CHECK_FALSE(duplicate_returned.load(std::memory_order_acquire));
+        {
+            std::lock_guard lock(gate_mutex);
+            release_dispatch = true;
+        }
+        gate_cv.notify_all();
+        first_thread.join();
+        duplicate_thread.join();
+        completed_status = control_client.request(Command::GetJobStatus,
+                                                  "daemon-attach");
+        shutdown = control_client.request(Command::Shutdown);
+    }
+
+    first_client.close();
+    duplicate_client.close();
+    control_client.close();
+    if (daemon_thread.joinable()) daemon_thread.join();
+    dispatcher = std::move(previous_dispatcher);
+    preparer = std::move(previous_preparer);
+    std::error_code ignored;
+    std::filesystem::remove(plan_path, ignored);
+    std::filesystem::remove(output_path, ignored);
+    std::filesystem::remove(socket_path, ignored);
+
+    REQUIRE(connected);
+    REQUIRE(first_reply.has_value());
+    CHECK(first_reply->status == Status::Ok);
+    REQUIRE(duplicate_reply.has_value());
+    CHECK(duplicate_reply->status == Status::Ok);
+    CHECK(duplicate_reply->message == first_reply->message);
+    CHECK(duplicate_returned.load(std::memory_order_acquire));
+    CHECK(dispatch_count.load(std::memory_order_relaxed) == 1);
+    REQUIRE(completed_status.has_value());
+    CHECK(completed_status->status == Status::Ok);
+    CHECK(completed_status->message.find("\"state\":\"completed\"") !=
           std::string::npos);
     REQUIRE(shutdown.has_value());
     CHECK(shutdown->status == Status::Shutdown);

@@ -289,4 +289,20 @@ std::shared_ptr<SoftwareRenderer> DaemonService::warm_renderer_for_device(
     return renderer;
 }
 
+void DaemonService::drop_device_session(runtime::DeviceId device) {
+    std::shared_ptr<SoftwareRenderer> dropped;
+    {
+        std::lock_guard<std::mutex> lock(m_device_sessions_mutex);
+        const auto it = m_device_sessions.find(device);
+        if (it == m_device_sessions.end()) return;
+        // Destroy the renderer outside the map lock: its destructor releases
+        // Vulkan/CUDA resources and must not serialize status/cache readers.
+        dropped = std::move(it->second);
+        m_device_sessions.erase(it);
+    }
+    spdlog::warn(
+        "[daemon] dropped warm device session {} after a failed/aborted job",
+        device);
+}
+
 } // namespace chronon3d::cli

@@ -40,6 +40,7 @@
 #include <chronon3d/text/font_engine.hpp>
 #include <chronon3d/backends/text/text_render_resources.hpp>
 #endif
+#include <atomic>
 #include <filesystem>
 #include <stdexcept>
 #include <utility>
@@ -47,6 +48,11 @@
 namespace chronon3d {
 
 namespace {
+std::uint64_t next_backend_generation() {
+    static std::atomic<std::uint64_t> next{0};
+    return next.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 ImageCache& require_image_cache(const SoftwareExecutionContext& context) {
     if (!context.images.cache) {
         throw std::invalid_argument(
@@ -68,6 +74,7 @@ SoftwareRenderer::SoftwareRenderer(SoftwareExecutionContext context, Config conf
     , m_text_render_resources(std::make_unique<TextRenderResources>())
     , m_session()
 {
+    m_backend_generation = next_backend_generation();
     m_execution_context.registry.processors = m_software_registry.get();
     m_execution_context.images.renderer = &m_image_renderer;
     m_execution_context.text.resources = m_text_render_resources.get();

@@ -4,6 +4,7 @@
 #include <chronon3d/core/profiling/counters.hpp>
 #include <chronon3d/backends/software/software_render_session.hpp>
 #include <chronon3d/core/config.hpp>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -119,6 +120,11 @@ public:
     [[nodiscard]] const graph::CompiledGraphCache& graph_cache() const;
     [[nodiscard]] const Config& config() const                            { return m_config; }
     [[nodiscard]] Config& config() { return m_config; }
+    /// Monotonic identity of this renderer/backend instance. The daemon puts it
+    /// in the persistent surface contract, so a surface pool created by a
+    /// torn-down Vulkan/CUDA backend can never be adopted by its replacement
+    /// (ticket 21). A new renderer always gets a new generation.
+    [[nodiscard]] std::uint64_t backend_generation() const noexcept { return m_backend_generation; }
     void attach_execution_context(SoftwareExecutionContext context) noexcept { m_execution_context = context; }
     [[nodiscard]] SoftwareExecutionContext& execution_context() noexcept { return m_execution_context; }
     [[nodiscard]] const SoftwareExecutionContext& execution_context() const noexcept { return m_execution_context; }
@@ -187,5 +193,6 @@ public:
     std::unique_ptr<TextRenderResources> m_text_render_resources;
     std::unique_ptr<renderer::SoftwareRegistry> m_software_registry;
     SoftwareRenderSession m_session;
+    std::uint64_t m_backend_generation{0};
 };
 }  // namespace chronon3d

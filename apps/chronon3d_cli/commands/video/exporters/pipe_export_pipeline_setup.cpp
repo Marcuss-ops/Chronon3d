@@ -3,6 +3,7 @@
 
 #include "../../../utils/video/encoder_config_resolution.hpp"
 #include "../../../utils/video/variant_batch.hpp"
+#include "../common/surface_contract_key.hpp"
 
 #include <chronon3d/color/output_transform.hpp>
 #include <chronon3d/core/memory/framebuffer.hpp>
@@ -381,12 +382,11 @@ std::unique_ptr<PipeExportSession> setup_pipe_export_session(
         const bool retain_native_nvenc_state = execution &&
             is_native_encoder_transport(session->opts.encoder.encoder_backend) &&
             hardware_nvenc_requested(session->opts.encoder.hardware_encoder);
-        const std::string surface_contract =
-            std::to_string(session->canvas_width) + "x" +
-            std::to_string(session->canvas_height) + "|" +
-            session->opts.pipe.pipe_pixfmt + "|" +
-            session->opts.encoder.codec + "|" +
-            session->opts.encoder.hardware_encoder;
+        const std::string surface_contract = make_surface_contract_key(
+            session->canvas_width, session->canvas_height,
+            session->opts.pipe.pipe_pixfmt, session->opts.encoder.codec,
+            session->opts.encoder.hardware_encoder,
+            warm_renderer ? warm_renderer->backend_generation() : 0);
         auto retained_state = retain_native_nvenc_state
             ? std::dynamic_pointer_cast<FullGraphSession>(
                   execution->persistent_render_state)

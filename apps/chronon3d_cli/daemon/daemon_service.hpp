@@ -181,6 +181,11 @@ private:
     ipc::Reply ipc_status();
     ipc::Reply ipc_cache_stats();
     ipc::Reply ipc_get_job_status(const std::string& job_id);
+    /// Attach a duplicate RENDER_JOB to the attempt that already owns the
+    /// job_id. It waits for that attempt's terminal state and replays it, so a
+    /// retry is idempotent instead of a BadRequest while the first render is
+    /// still running (ticket 21).
+    ipc::Reply await_job_terminal(std::string_view job_id, std::uint64_t attempt);
     ipc::Reply ipc_assemble_segments(const std::string& payload);
     [[nodiscard]] JobAdmissionResult begin_job_status(std::string_view job_id);
     void attach_job_progress(
@@ -192,6 +197,10 @@ private:
                            std::string message, std::uint64_t attempt);
     [[nodiscard]] std::shared_ptr<SoftwareRenderer> warm_renderer_for_device(
         runtime::DeviceId device);
+    /// Drop the warm renderer/device backend after a failed or aborted job.
+    /// The renderer owns EGL/Vulkan/CUDA handles; keeping it alive is what let
+    /// a dead native session leak into the next render (ticket 21).
+    void drop_device_session(runtime::DeviceId device);
     [[nodiscard]] std::string format_cache_stats() const;
 
     const CompositionRegistry& m_registry;
@@ -256,6 +265,7 @@ private:
     std::atomic<int> m_render_count{0};
     std::atomic<double> m_total_render_ms{0.0};
     mutable std::mutex m_job_status_mutex;
+    mutable std::condition_variable m_job_status_cv;
     std::map<std::string, JobStatusRecord, std::less<>> m_job_statuses;
     std::deque<std::string> m_terminal_job_history;
     static constexpr std::size_t kRetainedTerminalJobStatuses = 256;

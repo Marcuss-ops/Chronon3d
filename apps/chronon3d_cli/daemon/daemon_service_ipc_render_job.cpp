@@ -58,6 +58,13 @@ ipc::Reply DaemonService::handle_render_job_request(
                     // pipeline (measured: 7 script.generate failures/24h).
                     return ipc::Reply{ipc::Status::Ok, admission.message};
                 }
+                if (admission.verdict == JobAdmission::Busy) {
+                    // The attempt is still Prepared/Running. Attach to it and
+                    // replay its terminal record instead of rejecting the
+                    // retry as a duplicate (ticket 21): the caller gets the
+                    // same certified outcome as the request that owns it.
+                    return await_job_terminal(job_id, admission.attempt);
+                }
                 if (admission.verdict != JobAdmission::Admitted) {
                     return ipc::Reply{ipc::Status::BadRequest, admission.message};
                 }
@@ -288,6 +295,15 @@ ipc::Reply DaemonService::handle_render_job_request(
                 }
             } catch (const std::exception& e) {
                 spdlog::error("[daemon] RENDER_JOB dispatcher exception: {}", e.what());
+                // Classify the throw like an export failure: a capability
+                // rejection (UnsupportedCapability) leaves the warm GPU
+                // session valid and must not be torn down, while a device or
+                // native failure must. The record also names the cause in
+                // the job's diagnostics.
+                video_execution->export_failure.stage = "exception";
+                video_execution->export_failure.message = e.what();
+                video_execution->export_failure.failure_class =
+                    media::classify_export_failure(e.what());
                 reply = ipc::Reply{ipc::Status::Error,
                                   std::string{"RENDER_JOB failed: "} + e.what()};
             }
@@ -301,17 +317,31 @@ ipc::Reply DaemonService::handle_render_job_request(
                     m_video_render_states.insert_or_assign(
                         reserved_device, video_execution->persistent_render_state);
                 }
-            } else if (video_execution->persistent_render_state) {
-                // A failed or aborted render may leave EGL/Vulkan state that
-                // the next job must never adopt: drop the per-device warm
-                // state and rebuild it cold (ticket 21).
-                std::lock_guard lock(m_video_render_states_mutex);
-                m_video_render_states.erase(reserved_device);
-                video_execution->persistent_render_state.reset();
-                spdlog::warn(
-                    "[daemon] dropped persistent render state for device {} "
-                    "after a failed/aborted job",
-                    reserved_device);
+            } else {
+                if (video_execution->persistent_render_state) {
+                    // A failed or aborted render may leave EGL/Vulkan state that
+                    // the next job must never adopt: drop the per-device warm
+                    // state and rebuild it cold (ticket 21).
+                    std::lock_guard lock(m_video_render_states_mutex);
+                    m_video_render_states.erase(reserved_device);
+                    video_execution->persistent_render_state.reset();
+                    spdlog::warn(
+                        "[daemon] dropped persistent render state for device {} "
+                        "after a failed/aborted job",
+                        reserved_device);
+                }
+                // The warm renderer is the other half of the backend state:
+                // it owns the EGL/Vulkan/CUDA handles. A stall or native error
+                // must not leave those handles for the next job to adopt, but
+                // a capability rejection (bad plan/unsupported feature) never
+                // touched the device and must keep the warm session.
+                const bool device_state_poisoned =
+                    video_execution->render_aborted.load(std::memory_order_acquire) ||
+                    (video_execution->export_failure.failure_class != media::VideoExportFailureClass::None &&
+                     video_execution->export_failure.failure_class != media::VideoExportFailureClass::UnsupportedCapability);
+                if (device_state_poisoned) {
+                    drop_device_session(reserved_device);
+                }
             }
 
             // Release execution context and reservation to return credits immediately
