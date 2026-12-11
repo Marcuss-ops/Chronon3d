@@ -907,6 +907,15 @@ struct VulkanBackend::Impl {
                runtime::RenderSurfaceHandle matte_surface,
                bool luma, bool inverted,
                int matte_origin_x, int matte_origin_y);
+    /// Rasterizes a rounded-rectangle coverage surface with the analytic
+    /// polygon kernel and multiplies the source by it. Both passes stay on the
+    /// device: no host round trip is involved.
+    void mask_rounded_rect(runtime::RenderSurfaceHandle destination,
+                           runtime::RenderSurfaceHandle source,
+                           runtime::RenderSurfaceHandle coverage,
+                           float center_x, float center_y,
+                           float half_width, float half_height,
+                           float radius, float feather, bool inverted);
     void text_run_surface(runtime::RenderSurfaceHandle destination,
                           runtime::RenderSurfaceHandle atlas,
                           std::span<const runtime::GlyphInstance> glyphs,

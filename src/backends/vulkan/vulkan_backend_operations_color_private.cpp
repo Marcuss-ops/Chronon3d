@@ -4,11 +4,15 @@
 
 #include "vulkan_backend_impl.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 namespace chronon3d::backends::vulkan {
 namespace {
@@ -772,5 +776,113 @@ void VulkanBackend::Impl::matte(runtime::RenderSurfaceHandle destination,
         return;
     }
     throw std::logic_error("Vulkan matte requires an active frame batch");
+}
+
+namespace {
+
+constexpr float kRoundedMaskPi = 3.14159265358979323846f;
+
+/// Appends a quarter arc as consecutive polygon vertices. The analytic
+/// coverage kernel measures the true distance to these edges, so a fine
+/// tessellation keeps the corner coverage within a fraction of a pixel of the
+/// ideal arc without needing a dedicated rounded-rect kernel.
+void append_corner_arc(std::vector<Vec2>& out, Vec2 center, float radius,
+                       float start_angle, float end_angle) {
+    constexpr float kMaxStep = kRoundedMaskPi / 16.0f;
+    const float sweep = std::abs(end_angle - start_angle);
+    const int steps = std::max(1, static_cast<int>(std::ceil(sweep / kMaxStep)));
+    for (int step = 0; step <= steps; ++step) {
+        const float angle = start_angle +
+            (end_angle - start_angle) * static_cast<float>(step) /
+                static_cast<float>(steps);
+        out.emplace_back(center.x + radius * std::cos(angle),
+                         center.y + radius * std::sin(angle));
+    }
+}
+
+/// Clockwise (screen-space) outline of a rounded box centred on
+/// (`center_x`, `center_y`) with half extents (`half_w`, `half_h`).
+std::vector<Vec2> rounded_box_outline(float center_x, float center_y,
+                                      float half_w, float half_h,
+                                      float radius) {
+    std::vector<Vec2> points;
+    if (radius <= 0.5f) {
+        points.emplace_back(center_x - half_w, center_y - half_h);
+        points.emplace_back(center_x + half_w, center_y - half_h);
+        points.emplace_back(center_x + half_w, center_y + half_h);
+        points.emplace_back(center_x - half_w, center_y + half_h);
+        return points;
+    }
+    const float r = std::min(radius, std::min(half_w, half_h));
+    constexpr float kQuarter = kRoundedMaskPi * 0.5f;
+    points.reserve(4 * 17);
+    append_corner_arc(points, Vec2{center_x + half_w - r, center_y - half_h + r}, r,
+                      -kQuarter, 0.0f);
+    append_corner_arc(points, Vec2{center_x + half_w - r, center_y + half_h - r}, r,
+                      0.0f, kQuarter);
+    append_corner_arc(points, Vec2{center_x - half_w + r, center_y + half_h - r}, r,
+                      kQuarter, 2.0f * kQuarter);
+    append_corner_arc(points, Vec2{center_x - half_w + r, center_y - half_h + r}, r,
+                      2.0f * kQuarter, 3.0f * kQuarter);
+    return points;
+}
+
+} // namespace
+
+void VulkanBackend::Impl::mask_rounded_rect(
+    runtime::RenderSurfaceHandle destination,
+    runtime::RenderSurfaceHandle source,
+    runtime::RenderSurfaceHandle coverage,
+    float center_x, float center_y,
+    float half_width, float half_height,
+    float radius, float feather, bool inverted) {
+    auto& dst = resolve_image(destination);
+    auto& src = resolve_image(source);
+    auto& mask = resolve_image(coverage);
+    if (!src.initialized || dst.width == 0 || dst.height == 0 ||
+        src.width != dst.width || src.height != dst.height ||
+        mask.width != dst.width || mask.height != dst.height) {
+        throw std::invalid_argument(
+            "Vulkan rounded mask references incompatible surfaces");
+    }
+    if (!std::isfinite(center_x) || !std::isfinite(center_y) ||
+        !std::isfinite(half_width) || !std::isfinite(half_height) ||
+        !std::isfinite(radius) || !std::isfinite(feather) ||
+        half_width <= 0.0f || half_height <= 0.0f) {
+        throw std::invalid_argument(
+            "Vulkan rounded mask requires a finite, non-empty rectangle");
+    }
+    if (!frame_batch.active) {
+        throw std::logic_error(
+            "Vulkan rounded mask requires an active frame batch");
+    }
+
+    // Coverage scratch starts fully transparent: everything outside the
+    // rounded box must contribute zero alpha.
+    initialize_transparent_surface(coverage);
+
+    const float ramp = std::max(feather, 0.0f);
+    const float pad = ramp + 2.0f;
+    const auto x0 = static_cast<std::int32_t>(std::clamp(
+        std::floor(center_x - half_width - pad), 0.0f,
+        static_cast<float>(dst.width)));
+    const auto y0 = static_cast<std::int32_t>(std::clamp(
+        std::floor(center_y - half_height - pad), 0.0f,
+        static_cast<float>(dst.height)));
+    const auto x1 = static_cast<std::int32_t>(std::clamp(
+        std::ceil(center_x + half_width + pad), 0.0f,
+        static_cast<float>(dst.width)));
+    const auto y1 = static_cast<std::int32_t>(std::clamp(
+        std::ceil(center_y + half_height + pad), 0.0f,
+        static_cast<float>(dst.height)));
+    if (x1 > x0 && y1 > y0) {
+        const auto outline = rounded_box_outline(
+            center_x, center_y, half_width, half_height, radius);
+        fill_polygon(coverage, x0, y0, x1, y1, outline, {}, Color{1.0f, 1.0f, 1.0f, 1.0f}, ramp);
+    }
+
+    // The matte kernel multiplies premultiplied RGBA by the coverage alpha,
+    // which is exactly the CPU mask contract (rgb and a both scale).
+    matte(destination, source, coverage, false, inverted, 0, 0);
 }
 } // namespace chronon3d::backends::vulkan

@@ -106,6 +106,9 @@ void build_diagnostics_sections(
     put_cpu_u64("graph_refresh_scratch_node_builds", timings.cpu_breakdown.graph_refresh_scratch_node_builds);
     put_cpu_u64("graph_refresh_scratch_node_reuses", timings.cpu_breakdown.graph_refresh_scratch_node_reuses);
     put_cpu_u64("fast_path_reused_frames", timings.cpu_breakdown.fast_path_reused_frames);
+    put_cpu_u64("mask_native_applied_frames", timings.cpu_breakdown.mask_native_applied_frames);
+    put_cpu_u64("mask_cpu_fallback_frames", timings.cpu_breakdown.mask_cpu_fallback_frames);
+    put_cpu_u64("mask_native_failed_frames", timings.cpu_breakdown.mask_native_failed_frames);
     put_cpu_u64("video_source_requested_frames", timings.cpu_breakdown.video_source_requested_frames);
     put_cpu_u64("video_source_inactive_frames", timings.cpu_breakdown.video_source_inactive_frames);
     put_cpu_u64("video_source_repeated_frames", timings.cpu_breakdown.video_source_repeated_frames);

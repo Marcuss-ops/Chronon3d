@@ -275,6 +275,11 @@ struct CpuBreakdownMetrics {
     std::optional<std::uint64_t> graph_refresh_scratch_node_builds;
     std::optional<std::uint64_t> graph_refresh_scratch_node_reuses;
     std::optional<std::uint64_t> fast_path_reused_frames;
+    // Native rounded-mask coverage (ticket 10). Optional so a sidecar from an
+    // older binary parses unchanged; null/absent means "not measured".
+    std::optional<std::uint64_t> mask_native_applied_frames;
+    std::optional<std::uint64_t> mask_cpu_fallback_frames;
+    std::optional<std::uint64_t> mask_native_failed_frames;
     std::optional<std::uint64_t> video_source_requested_frames;
     std::optional<std::uint64_t> video_source_inactive_frames;
     std::optional<std::uint64_t> video_source_repeated_frames;

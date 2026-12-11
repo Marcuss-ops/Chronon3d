@@ -528,6 +528,31 @@ graph::RenderOpResult VulkanBackend::matte_surface(
 #endif
 }
 
+graph::RenderOpResult VulkanBackend::mask_rounded_rect_surface(
+    runtime::RenderSurfaceHandle destination,
+    runtime::RenderSurfaceHandle source,
+    runtime::RenderSurfaceHandle coverage,
+    float center_x, float center_y,
+    float half_width, float half_height,
+    float radius, float feather, bool inverted) {
+#ifdef CHRONON3D_ENABLE_VULKAN
+    const std::array<runtime::RenderSurfaceHandle, 3> touched{
+        destination, source, coverage};
+    return run_batched_surface_op(touched, {}, [&] {
+        m_impl->mask_rounded_rect(destination, source, coverage,
+                                  center_x, center_y, half_width, half_height,
+                                  radius, feather, inverted);
+    });
+#else
+    (void)destination; (void)source; (void)coverage;
+    (void)center_x; (void)center_y; (void)half_width; (void)half_height;
+    (void)radius; (void)feather; (void)inverted;
+    return graph::RenderOpResult(graph::make_render_backend_error(
+        graph::RenderBackendErrorCode::UnsupportedCapability,
+        "VulkanBackend::mask_rounded_rect_surface: Vulkan support is disabled"));
+#endif
+}
+
 graph::RenderOpResult VulkanBackend::draw_text_run_surface(
     runtime::RenderSurfaceHandle destination,
     runtime::RenderSurfaceHandle atlas,

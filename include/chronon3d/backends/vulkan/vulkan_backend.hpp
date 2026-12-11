@@ -621,6 +621,13 @@ public:
         runtime::RenderSurfaceHandle, runtime::RenderSurfaceHandle,
         runtime::RenderSurfaceHandle, bool, bool,
         int matte_origin_x = 0, int matte_origin_y = 0) override;
+    /// Native rounded-rectangle alpha mask (see RenderBackendSurfaceApi).
+    /// Built from the existing analytic polygon coverage kernel plus the
+    /// matte kernel, so a masked video clip stays fully device-resident.
+    graph::RenderOpResult mask_rounded_rect_surface(
+        runtime::RenderSurfaceHandle, runtime::RenderSurfaceHandle,
+        runtime::RenderSurfaceHandle, float, float, float, float,
+        float, float, bool inverted = false) override;
     graph::RenderOpResult draw_text_run_surface(
         runtime::RenderSurfaceHandle, runtime::RenderSurfaceHandle,
         std::span<const runtime::GlyphInstance>) override;

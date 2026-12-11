@@ -89,6 +89,14 @@ target_compile_definitions(chronon3d_vulkan_submission_ring_tests
     PRIVATE CHRONON3D_ENABLE_VULKAN)
 
 chronon3d_add_test_suite(
+    NAME chronon3d_vulkan_rounded_mask_tests
+    TIER INTEGRATION
+    SOURCES backends/test_vulkan_rounded_mask.cpp
+    LINK_TARGETS chronon3d_pipeline Vulkan::Vulkan spdlog::spdlog)
+target_compile_definitions(chronon3d_vulkan_rounded_mask_tests
+    PRIVATE CHRONON3D_ENABLE_VULKAN)
+
+chronon3d_add_test_suite(
     NAME chronon3d_vulkan_upload_ring_tests
     TIER INTEGRATION
     SOURCES backends/test_vulkan_upload_ring.cpp

@@ -567,6 +567,9 @@ void project_render_counters(
         timings.cpu_breakdown.graph_refresh_scratch_node_reuses =
             c->graph_refresh_scratch_node_reuses.load(std::memory_order_relaxed);
         timings.cpu_breakdown.fast_path_reused_frames = c->fast_path_reused_frames.load(std::memory_order_relaxed);
+        timings.cpu_breakdown.mask_native_applied_frames = c->mask_native_applied_frames.load(std::memory_order_relaxed);
+        timings.cpu_breakdown.mask_cpu_fallback_frames = c->mask_cpu_fallback_frames.load(std::memory_order_relaxed);
+        timings.cpu_breakdown.mask_native_failed_frames = c->mask_native_failed_frames.load(std::memory_order_relaxed);
         timings.cpu_breakdown.video_source_requested_frames = c->video_source_requested_frames.load(std::memory_order_relaxed);
         timings.cpu_breakdown.video_source_inactive_frames = c->video_source_inactive_frames.load(std::memory_order_relaxed);
         timings.cpu_breakdown.video_source_repeated_frames = c->video_source_repeated_frames.load(std::memory_order_relaxed);

@@ -9,6 +9,7 @@
 #include <chronon3d/render_graph/nodes/effect_stack_node.hpp>
 #include <chronon3d/scene/model/layer/layer.hpp>
 #include <chronon3d/text/text_run.hpp>
+#include <spdlog/spdlog.h>
 #include <algorithm>
 #include <memory>
 #include <atomic>
@@ -165,6 +166,18 @@ void append_mask_pass_if_needed(RenderGraph& graph, GraphNodeId& layer_output,
             0.0f};
         mask.pos += offset;
         for (auto& operation : mask.operations) operation.pos += offset;
+    }
+
+    if (ctx.policy.diagnostics_enabled && video_source_mask) {
+        // The mask of a video layer is applied on the decoded surface. Record
+        // which contract the lane will use so a silent square-corner render is
+        // traceable to the lane instead of the payload.
+        spdlog::info(
+            "[mask-pass] frame={} layer='{}' video mask type={} radius={:.3f} "
+            "feather={:.3f} source_surface_coordinates=1",
+            static_cast<int>(ctx.frame_input.frame), layer.name.c_str(),
+            static_cast<int>(mask.type), static_cast<double>(mask.radius),
+            static_cast<double>(mask.feather));
     }
 
     const bool is_static = layer.cache_static || item.is_static;

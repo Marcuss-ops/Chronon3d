@@ -264,6 +264,11 @@ namespace chronon3d {
     X(layers_culled) \
     X(layers_visible)
 
+// Native rounded-mask observability (ticket 10): the mask used to be applied
+// on device with no counter and no always-on log, so a successful render and a
+// dropped mask were indistinguishable from the job document. applied = frames
+// masked on the device; failed = native attempts that errored; cpu_fallback =
+// frames that then took the CPU contract.
 #define CHRONON_COUNTERS_GRAPH(X) \
     X(graph_cache_hits) \
     X(graph_cache_misses) \
@@ -332,6 +337,9 @@ namespace chronon3d {
     X(graph_refresh_scratch_node_builds) \
     X(graph_refresh_scratch_node_reuses) \
     X(fast_path_reused_frames) \
+    X(mask_native_applied_frames) \
+    X(mask_cpu_fallback_frames) \
+    X(mask_native_failed_frames) \
     X(graph_executed_frames) \
     X(graph_skipped_frames) \
     X(graph_executed_wall_ms_sum) \

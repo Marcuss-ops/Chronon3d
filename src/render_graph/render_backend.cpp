@@ -535,6 +535,18 @@ RenderOpResult RenderBackendSurfaceApi::matte_surface(
             "RenderBackend::matte_surface: native surfaces are not supported"));
     }
 
+RenderOpResult RenderBackendSurfaceApi::mask_rounded_rect_surface(
+        runtime::RenderSurfaceHandle /*destination*/,
+        runtime::RenderSurfaceHandle /*source*/,
+        runtime::RenderSurfaceHandle /*coverage*/,
+        float /*center_x*/, float /*center_y*/,
+        float /*half_width*/, float /*half_height*/,
+        float /*radius*/, float /*feather*/, bool /*inverted*/) {
+        return RenderOpResult(make_render_backend_error(
+            RenderBackendErrorCode::UnsupportedCapability,
+            "RenderBackend::mask_rounded_rect_surface: native surfaces are not supported"));
+    }
+
 RenderOpResult RenderBackendTextureApi::draw_text_run(
         Framebuffer& /*fb*/,
         const chronon3d::TextRunShape& /*shape*/,

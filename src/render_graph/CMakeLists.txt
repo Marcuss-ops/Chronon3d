@@ -78,6 +78,7 @@ add_library(chronon3d_graph_nodes OBJECT
     nodes/composite_depth_mask.cpp
     nodes/composite_backdrop_software.cpp
     nodes/track_matte_node.cpp
+    nodes/mask_node.cpp
     nodes/per_pixel_dof_node.cpp
     nodes/lighting_node.cpp
     nodes/shadow_node.cpp

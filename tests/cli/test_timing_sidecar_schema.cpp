@@ -92,7 +92,9 @@ const std::set<std::string>& frozen_summary_keys() {
         "render_only_fps", "render_loop_fps", "end_to_end_fps", "measured_fps",
         "realtime_factor", "frame_budget_ms", "frames_over_budget",
         "over_budget_ratio", "graph_reused_frames", "graph_reused_ratio",
-        "fast_path_reused_frames", "gpu_device_timing", "windows",
+        "fast_path_reused_frames", "mask_native_applied_frames",
+        "mask_cpu_fallback_frames", "mask_native_failed_frames",
+        "gpu_device_timing", "windows",
         "first_frame", "frame_to_nvenc", "target_fps", "target_fps_num",
         "target_fps_den",
     };

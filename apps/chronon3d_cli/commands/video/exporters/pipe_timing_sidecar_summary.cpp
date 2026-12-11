@@ -108,6 +108,19 @@ nlohmann::json build_summary_section(
     summary["graph_reused_ratio"] = count > 0
         ? static_cast<double>(graph_reused_count) / static_cast<double>(count) : 0.0;
     summary["fast_path_reused_frames"] = fast_path_reused_count;
+    // Native rounded-mask coverage. These come from the process counters, not
+    // from the per-frame records: the mask is applied per frame on the device
+    // and no frame telemetry field carries it. Present only when measured, so
+    // a sidecar from an older binary keeps its shape.
+    if (timings.cpu_breakdown.mask_native_applied_frames) {
+        summary["mask_native_applied_frames"] = *timings.cpu_breakdown.mask_native_applied_frames;
+    }
+    if (timings.cpu_breakdown.mask_cpu_fallback_frames) {
+        summary["mask_cpu_fallback_frames"] = *timings.cpu_breakdown.mask_cpu_fallback_frames;
+    }
+    if (timings.cpu_breakdown.mask_native_failed_frames) {
+        summary["mask_native_failed_frames"] = *timings.cpu_breakdown.mask_native_failed_frames;
+    }
     std::uint64_t gpu_timestamped_frames = 0;
     double gpu_execute_total_ms = 0.0;
     double gpu_span_total_ms = 0.0;

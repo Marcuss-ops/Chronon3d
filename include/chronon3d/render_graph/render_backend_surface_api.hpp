@@ -221,6 +221,28 @@ public:
         runtime::RenderSurfaceHandle destination, runtime::RenderSurfaceHandle target,
         runtime::RenderSurfaceHandle matte, bool luma, bool inverted,
         int matte_origin_x = 0, int matte_origin_y = 0);
+    /// Native rounded-rectangle alpha mask.
+    ///
+    /// Writes `source` into `destination` with every pixel multiplied by the
+    /// anti-aliased coverage of a rounded rectangle expressed in `source`
+    /// surface pixel space: the box is centred on (`center_x`, `center_y`) with
+    /// half extents (`half_width`, `half_height`) and corner `radius`, while
+    /// `feather` is the coverage ramp width in pixels. `coverage` is caller-
+    /// owned device scratch with the extent of `destination`; the backend
+    /// overwrites it while building the mask alpha.
+    ///
+    /// This is the device counterpart of the CPU mask rasterizer. A video
+    /// layer's rounded clip must never require a decoded-surface readback, so
+    /// the mask is applied where the surface already lives. A backend that
+    /// cannot express the mask returns UnsupportedCapability and the caller
+    /// keeps the CPU contract (readback) instead of silently dropping it.
+    virtual RenderOpResult mask_rounded_rect_surface(
+        runtime::RenderSurfaceHandle destination,
+        runtime::RenderSurfaceHandle source,
+        runtime::RenderSurfaceHandle coverage,
+        float center_x, float center_y,
+        float half_width, float half_height,
+        float radius, float feather, bool inverted = false);
     /// Uploads several disjoint regions of the same surface. The default
     /// implementation loops over upload_surface_region; a backend that can
     /// record multiple copies in one submission overrides it. Appended at the
