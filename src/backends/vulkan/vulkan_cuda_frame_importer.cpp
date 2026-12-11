@@ -16,6 +16,7 @@ extern "C" {
 #include <chronon3d/core/profiling/profiling.hpp>
 #include <atomic>
 #include <cstdlib>
+#include <optional>
 #include <stdexcept>
 #include <mutex>
 #include <spdlog/spdlog.h>
@@ -24,6 +25,31 @@ extern "C" {
 
 namespace chronon3d::backends::vulkan {
 namespace {
+
+// Identity of one hardware-decoded frame. Two graph nodes that sample the
+// same source sample in the same rendered frame (the blur_source foreground /
+// background pair is the canonical case) receive the same AVFrame buffers.
+// The key lets the importer hand back the already-converted surface instead of
+// running the NV12/P010 → RGBA32F kernel and the external-semaphore handoff a
+// second time for identical pixels.
+//
+// Buffer pointers are part of the key on purpose: NVDEC recycles them, so a
+// different picture always carries a different PTS even when the address is
+// reused. The comparison never outlives the retained/replay window and a
+// non-matching key always falls through to a real conversion.
+struct ImportFrameKey {
+    const void* luma{nullptr};
+    const void* chroma{nullptr};
+    std::int64_t pts{0};
+    std::int64_t dts{0};
+    std::int64_t best_effort_pts{0};
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+    runtime::PixelFormat format{runtime::PixelFormat::Unknown};
+    runtime::ColorMetadata color{};
+
+    friend bool operator==(const ImportFrameKey&, const ImportFrameKey&) = default;
+};
 
 class VulkanCudaFrameImportSession final : public media::NativeFrameImportSession {
 public:
@@ -114,6 +140,51 @@ public:
                  ? import_call < 12
                  : (static_cast<std::int64_t>(import_call) >= import_window.first &&
                     static_cast<std::int64_t>(import_call) <= import_window.last));
+        const auto make_framebuffer = [&](runtime::RenderSurfaceHandle surface) {
+            auto framebuffer = std::make_shared<Framebuffer>(
+                static_cast<int>(view.width), static_cast<int>(view.height),
+                static_cast<Color*>(nullptr));
+            framebuffer->set_surface_handle(surface);
+            // The native surface owns the decoded pixels; the empty CPU shadow
+            // must not make acquire_owned_fb() treat this frame as CPU-authoritative
+            // and drop the handle before MaskNode can download it.
+            framebuffer->mark_gpu_authoritative();
+            return framebuffer;
+        };
+        // A/B profiling switch: the reuse is on by default and can be forced
+        // off (CHRONON3D_IMPORT_SURFACE_REUSE=0) to measure the pre-fix cost on
+        // the same binary and plan.
+        static const bool reuse_enabled = [] {
+            const char* value = std::getenv("CHRONON3D_IMPORT_SURFACE_REUSE");
+            if (!value) return true;
+            const std::string_view setting(value);
+            return !(setting == "0" || setting == "false" || setting == "off");
+        }();
+        // Reuse the surface already converted for this exact decoded frame.
+        // The slot is NOT advanced and NOT rewritten: both consumers read the
+        // same pixels, so there is nothing to tear, and the slot stays pending
+        // until the ring wraps and drains it for genuinely new content.
+        const ImportFrameKey frame_key{
+            frame->data[0], frame->data[1], frame->pts, frame->pkt_dts,
+            frame->best_effort_timestamp, view.width, view.height,
+            view.format, view.color};
+        if (reuse_enabled && last_key_ && *last_key_ == frame_key &&
+            last_slot_index_ < slots_.size()) {
+            auto& resident = slots_[last_slot_index_];
+            if (resident.surface != runtime::kInvalidRenderSurfaceHandle &&
+                resident.pending &&
+                registry_.lookup(resident.surface) &&
+                backend_.is_native_surface_valid(resident.surface)) {
+                surface_reuses_.fetch_add(1, std::memory_order_relaxed);
+                if (diag) {
+                    spdlog::info(
+                        "[native-import-reuse] slot={} pts={} generation={}",
+                        resident.index, frame->pts, resident.generation);
+                }
+                return make_framebuffer(resident.surface);
+            }
+            last_key_.reset();
+        }
         const auto t_slot0 = diag ? profiling::now() : profiling::Clock::time_point{};
         auto& slot = slots_[next_slot_++ % slots_.size()];
         if (slot.pending) {
@@ -245,15 +316,14 @@ public:
         slot.pending = true;
         ++slot.generation;
 
-        auto result = std::make_shared<Framebuffer>(
-            static_cast<int>(view.width), static_cast<int>(view.height),
-            static_cast<Color*>(nullptr));
-        result->set_surface_handle(slot.surface);
-        // The native surface owns the decoded pixels; the empty CPU shadow
-        // must not make acquire_owned_fb() treat this frame as CPU-authoritative
-        // and drop the handle before MaskNode can download it.
-        result->mark_gpu_authoritative();
+        auto result = make_framebuffer(slot.surface);
+        last_key_ = frame_key;
+        last_slot_index_ = slot.index;
         return result;
+    }
+
+    [[nodiscard]] std::uint64_t surface_reuse_count() const noexcept override {
+        return surface_reuses_.load(std::memory_order_relaxed);
     }
 
 private:
@@ -269,6 +339,9 @@ private:
     CUcontext context_;
     std::vector<Slot> slots_;
     std::size_t next_slot_{0};
+    std::optional<ImportFrameKey> last_key_;
+    std::size_t last_slot_index_{0};
+    std::atomic<std::uint64_t> surface_reuses_{0};
     std::mutex mutex_;
 };
 

@@ -207,6 +207,7 @@ struct GpuMetrics {
     std::optional<std::uint64_t> encoder_staging_copy_bytes;
     std::optional<std::uint64_t> video_decode_frames;
     std::optional<std::uint64_t> video_decode_native_surface_frames;
+    std::optional<std::uint64_t> cuda_import_surface_reuses;
     std::optional<std::uint64_t> video_decode_hw_transfer_frames;
     std::optional<std::uint64_t> video_decode_software_frames;
     std::optional<std::uint64_t> video_decode_native_fallback_frames;

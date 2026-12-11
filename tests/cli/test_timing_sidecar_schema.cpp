@@ -387,6 +387,7 @@ TEST_CASE("A5 sidecar: the job section key set is frozen") {
     }
     CHECK(job.at("gpu").contains("vma_allocation_count"));
     CHECK(job.at("gpu").contains("video_decode_native_surface_frames"));
+    CHECK(job.at("gpu").contains("cuda_import_surface_reuses"));
     CHECK(keys_of(job) == frozen_job_keys());
 }
 

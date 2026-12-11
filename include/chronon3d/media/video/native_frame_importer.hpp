@@ -43,6 +43,12 @@ public:
 
     [[nodiscard]] virtual std::shared_ptr<Framebuffer> import(
         const NativeDecodedFrameView& frame) = 0;
+
+    /// Number of imports satisfied by an already-converted frame surface
+    /// instead of a new NV12/P010 conversion. Backend-neutral telemetry hook.
+    [[nodiscard]] virtual std::uint64_t surface_reuse_count() const noexcept {
+        return 0;
+    }
 };
 
 class NativeFrameImporter {

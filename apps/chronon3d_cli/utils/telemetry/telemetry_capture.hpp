@@ -95,6 +95,7 @@ inline std::vector<chronon3d::telemetry::CounterTelemetryRecord> capture_counter
         {"video_decode_frames", counters.video_decode_frames.load(std::memory_order_relaxed)},
         {"video_decode_hw_frames", counters.video_decode_hw_frames.load(std::memory_order_relaxed)},
         {"video_decode_native_surface_frames", counters.video_decode_native_surface_frames.load(std::memory_order_relaxed)},
+        {"cuda_import_surface_reuses", counters.cuda_import_surface_reuses.load(std::memory_order_relaxed)},
         {"video_decode_hw_transfer_frames", counters.video_decode_hw_transfer_frames.load(std::memory_order_relaxed)},
         {"video_decode_software_frames", counters.video_decode_software_frames.load(std::memory_order_relaxed)},
         {"video_decode_native_fallback_frames", counters.video_decode_native_fallback_frames.load(std::memory_order_relaxed)},

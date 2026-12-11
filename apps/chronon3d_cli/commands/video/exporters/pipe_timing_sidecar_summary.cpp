@@ -458,6 +458,7 @@ void serialize_job_section(nlohmann::json& job,
     put_gpu_u64("encoder_staging_copy_bytes", timings.gpu.encoder_staging_copy_bytes);
     put_gpu_u64("video_decode_frames", timings.gpu.video_decode_frames);
     put_gpu_u64("video_decode_native_surface_frames", timings.gpu.video_decode_native_surface_frames);
+    put_gpu_u64("cuda_import_surface_reuses", timings.gpu.cuda_import_surface_reuses);
     put_gpu_u64("video_decode_hw_transfer_frames", timings.gpu.video_decode_hw_transfer_frames);
     put_gpu_u64("video_decode_software_frames", timings.gpu.video_decode_software_frames);
     put_gpu_u64("video_decode_native_fallback_frames", timings.gpu.video_decode_native_fallback_frames);

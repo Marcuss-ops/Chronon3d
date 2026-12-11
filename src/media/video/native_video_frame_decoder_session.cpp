@@ -124,6 +124,13 @@ std::shared_ptr<Framebuffer> NativeVideoFrameDecoder::try_native_frame(
     auto result = session.native_import_session->import(NativeDecodedFrameView{
         frame, static_cast<std::uint32_t>(frame->width), static_cast<std::uint32_t>(frame->height), format, color});
     if (result && m_counters) {
+        const auto reuses = session.native_import_session->surface_reuse_count();
+        if (reuses > session.last_import_surface_reuses) {
+            m_counters->cuda_import_surface_reuses.fetch_add(
+                reuses - session.last_import_surface_reuses,
+                std::memory_order_relaxed);
+        }
+        session.last_import_surface_reuses = reuses;
         m_counters->video_decode_hw_frames.fetch_add(1, std::memory_order_relaxed);
         m_counters->video_decode_native_surface_frames.fetch_add(1, std::memory_order_relaxed);
     } else if (!result) {

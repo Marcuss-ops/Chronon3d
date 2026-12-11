@@ -180,6 +180,9 @@ private:
         uint64_t prefetch_generation{0};
 
         std::unique_ptr<NativeFrameImportSession> native_import_session;
+        /// Last reuse count observed from the import session, so the render
+        /// counters receive one delta per imported frame (not the lifetime sum).
+        std::uint64_t last_import_surface_reuses{0};
         bool capture_native_frame{false};
         HwFrameRef captured_native_frame;
         bool direct_prefetch_disabled{false};

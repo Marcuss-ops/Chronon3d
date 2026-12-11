@@ -353,6 +353,7 @@ namespace chronon3d {
     X(video_decode_frames) \
     X(video_decode_hw_frames) \
     X(video_decode_native_surface_frames) \
+    X(cuda_import_surface_reuses) \
     X(video_decode_hw_transfer_frames) \
     X(video_decode_software_frames) \
     X(video_decode_native_fallback_frames) \

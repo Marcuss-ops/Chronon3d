@@ -172,6 +172,8 @@ void project_backend_gpu_counters(
             timings.gpu.native_surface_empty_create_count = value;
         } else if (name == "native_surface_reuse_count") {
             timings.gpu.native_surface_reuse_count = value;
+        } else if (name == "cuda_import_surface_reuses") {
+            timings.gpu.cuda_import_surface_reuses = value;
         } else if (name.rfind("gpu_pass_", 0) == 0) {
             const auto stem = name.substr(9);
             constexpr auto us_suffix = std::string_view("_us");
@@ -488,6 +490,7 @@ void project_render_counters(
         timings.framebuffer_alloc_unknown = c->framebuffer_alloc_unknown.load(std::memory_order_relaxed);
         timings.gpu.video_decode_frames = c->video_decode_frames.load(std::memory_order_relaxed);
         timings.gpu.video_decode_native_surface_frames = c->video_decode_native_surface_frames.load(std::memory_order_relaxed);
+        timings.gpu.cuda_import_surface_reuses = c->cuda_import_surface_reuses.load(std::memory_order_relaxed);
         timings.gpu.video_decode_hw_transfer_frames = c->video_decode_hw_transfer_frames.load(std::memory_order_relaxed);
         timings.gpu.video_decode_software_frames = c->video_decode_software_frames.load(std::memory_order_relaxed);
         timings.gpu.video_decode_native_fallback_frames = c->video_decode_native_fallback_frames.load(std::memory_order_relaxed);
