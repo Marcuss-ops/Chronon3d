@@ -32,10 +32,12 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace chronon3d::graph {
@@ -261,54 +263,91 @@ void apply_rounded_coverage_serial(Color* pixels, int w, int h, float radius) {
         }
         const float scaled_radius =
             image.radius * (static_cast<float>(src_w) / placement.dst_rect.size.x);
-        std::vector<Color> crop(static_cast<std::size_t>(src_w) * src_h);
-        for (int y = 0; y < src_h; ++y) {
-            const Color* src_row = source.pixels_row(src_y + y) + src_x;
-            Color* dst_row = crop.data() + static_cast<std::size_t>(y) * src_w;
-            std::memcpy(dst_row, src_row, static_cast<std::size_t>(src_w) * sizeof(Color));
+        // The rounded upload is content-addressed. Derive its identity from the
+        // SOURCE content digest plus the crop and radius parameters BEFORE
+        // touching any pixels: the previous ordering re-cropped, re-rounded,
+        // re-packed and SHA-256'd the whole float crop on every frame even when
+        // the rounded surface was already resident.
+        auto source_digest = cached->gpu_key.content_digest;
+        if (std::all_of(source_digest.bytes.begin(), source_digest.bytes.end(),
+                        [](std::byte value) { return value == std::byte{0}; })) {
+            // Every ImageCache load sets the digest together with the RGBA
+            // span; keep a correct (if slower) identity for a foreign entry
+            // instead of collapsing all such images onto one cache key.
+            const auto pixels = cached->gpu_rgba_span();
+            source_digest = assets::sha256_string(std::string_view(
+                reinterpret_cast<const char*>(pixels.data()), pixels.size_bytes()));
         }
-        apply_rounded_coverage_serial(crop.data(), src_w, src_h, scaled_radius);
-        rounded_rgba.resize(static_cast<std::size_t>(src_w) * src_h * 4);
-        for (int y = 0; y < src_h; ++y) {
-            const Color* src_row = crop.data() + static_cast<std::size_t>(y) * src_w;
-            float* dst_row =
-                rounded_rgba.data() + static_cast<std::size_t>(y) * src_w * 4;
-            for (int x = 0; x < src_w; ++x) {
-                dst_row[x * 4 + 0] = src_row[x].r;
-                dst_row[x * 4 + 1] = src_row[x].g;
-                dst_row[x * 4 + 2] = src_row[x].b;
-                dst_row[x * 4 + 3] = src_row[x].a;
-            }
-        }
-        const std::string_view rounded_bytes(
-            reinterpret_cast<const char*>(rounded_rgba.data()),
-            rounded_rgba.size() * sizeof(float));
+        struct RoundedCropIdentity {
+            decltype(cached->gpu_key.content_digest.bytes) digest;
+            std::int32_t x{0};
+            std::int32_t y{0};
+            std::int32_t width{0};
+            std::int32_t height{0};
+            std::uint32_t radius_bits{0};
+        };
+        static_assert(std::is_trivially_copyable_v<RoundedCropIdentity>);
+        const RoundedCropIdentity identity{
+            source_digest.bytes, src_x, src_y, src_w, src_h,
+            std::bit_cast<std::uint32_t>(scaled_radius)};
         const runtime::GpuAssetKey rounded_key{
-            assets::sha256_string(rounded_bytes), runtime::PixelFormat::Rgba32Float,
-            static_cast<std::uint32_t>(src_w), static_cast<std::uint32_t>(src_h)};
-        const runtime::SurfaceDesc rounded_desc{
-            rounded_key.width,
-            rounded_key.height,
-            rounded_key.format,
-            runtime::ResourceUsage::Storage,
-            runtime::LifetimeClass::JobPersistent,
-            rounded_rgba.size() * sizeof(float)};
-        const auto rounded_acquired =
-            gpu_asset_cache.acquire(rounded_key, rounded_desc, rounded_rgba);
-        if (!rounded_acquired.ok()) {
-            if (native_surface_promotion_diag_enabled()) {
-                spdlog::info("[native_image_diag] rejected rounded GPU asset acquire: error='{}' bytes={} size={}x{}",
-                             rounded_acquired.error,
-                             rounded_desc.bytes, rounded_desc.width, rounded_desc.height);
-            }
-            release_native_surface(ctx, fb);
-            return false;
-        }
-        src_handle = rounded_acquired.handle;
+            assets::sha256_string(std::string_view(
+                reinterpret_cast<const char*>(&identity), sizeof(identity))),
+            runtime::PixelFormat::Rgba32Float,
+            static_cast<std::uint32_t>(src_w),
+            static_cast<std::uint32_t>(src_h)};
         round_src_x = src_x;
         round_src_y = src_y;
         source_origin.x -= static_cast<float>(src_x);
         source_origin.y -= static_cast<float>(src_y);
+        const auto resident = gpu_asset_cache.find(rounded_key);
+        if (resident.ok()) {
+            src_handle = resident.handle;
+            if (ctx.policy.diagnostics_enabled) {
+                spdlog::debug(
+                    "[gpu-asset-cache] rounded image '{}' reused resident handle={}",
+                    image.path, static_cast<std::uint64_t>(resident.handle));
+            }
+        } else {
+            std::vector<Color> crop(static_cast<std::size_t>(src_w) * src_h);
+            for (int y = 0; y < src_h; ++y) {
+                const Color* src_row = source.pixels_row(src_y + y) + src_x;
+                Color* dst_row = crop.data() + static_cast<std::size_t>(y) * src_w;
+                std::memcpy(dst_row, src_row, static_cast<std::size_t>(src_w) * sizeof(Color));
+            }
+            apply_rounded_coverage_serial(crop.data(), src_w, src_h, scaled_radius);
+            rounded_rgba.resize(static_cast<std::size_t>(src_w) * src_h * 4);
+            for (int y = 0; y < src_h; ++y) {
+                const Color* src_row = crop.data() + static_cast<std::size_t>(y) * src_w;
+                float* dst_row =
+                    rounded_rgba.data() + static_cast<std::size_t>(y) * src_w * 4;
+                for (int x = 0; x < src_w; ++x) {
+                    dst_row[x * 4 + 0] = src_row[x].r;
+                    dst_row[x * 4 + 1] = src_row[x].g;
+                    dst_row[x * 4 + 2] = src_row[x].b;
+                    dst_row[x * 4 + 3] = src_row[x].a;
+                }
+            }
+            const runtime::SurfaceDesc rounded_desc{
+                rounded_key.width,
+                rounded_key.height,
+                rounded_key.format,
+                runtime::ResourceUsage::Storage,
+                runtime::LifetimeClass::JobPersistent,
+                rounded_rgba.size() * sizeof(float)};
+            const auto rounded_acquired =
+                gpu_asset_cache.acquire(rounded_key, rounded_desc, rounded_rgba);
+            if (!rounded_acquired.ok()) {
+                if (native_surface_promotion_diag_enabled()) {
+                    spdlog::info("[native_image_diag] rejected rounded GPU asset acquire: error='{}' bytes={} size={}x{}",
+                                 rounded_acquired.error,
+                                 rounded_desc.bytes, rounded_desc.width, rounded_desc.height);
+                }
+                release_native_surface(ctx, fb);
+                return false;
+            }
+            src_handle = rounded_acquired.handle;
+        }
     } else {
         const auto& key = cached->gpu_key;
         const runtime::SurfaceDesc desc{

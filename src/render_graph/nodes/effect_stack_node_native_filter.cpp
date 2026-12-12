@@ -272,14 +272,30 @@ bool try_native_full_frame_blur(RenderGraphContext& ctx,
     const auto source = source_is_existing
         ? (source_is_borrowed ? borrowed_source : result.surface_handle())
         : ctx.surface_registry->create(desc);
-    const auto horizontal = ctx.surface_registry->create(desc);
+    // The horizontal scratch is consumed only by the full-resolution blur.
+    // Creating it unconditionally also allocated a full-size RGBA32F surface
+    // (registry + device storage) on the half-res path, where nothing ever
+    // wrote or read it. Allocate it lazily, before the first pass that needs
+    // it; the half-res success path now allocates only its three half-size
+    // plates and the output.
+    runtime::RenderSurfaceHandle horizontal{runtime::kInvalidRenderSurfaceHandle};
+    const auto ensure_horizontal = [&]() -> bool {
+        if (horizontal != runtime::kInvalidRenderSurfaceHandle) return true;
+        horizontal = ctx.surface_registry->create(desc);
+        if (horizontal == runtime::kInvalidRenderSurfaceHandle) return false;
+        if (!ctx.backend_surface_api()->create_surface(horizontal, desc).ok()) {
+            (void)ctx.backend_surface_api()->release_surface(horizontal);
+            ctx.surface_registry->release(horizontal);
+            horizontal = runtime::kInvalidRenderSurfaceHandle;
+            return false;
+        }
+        return true;
+    };
     const auto output = ctx.surface_registry->create(desc);
     if (source == runtime::kInvalidRenderSurfaceHandle ||
-        horizontal == runtime::kInvalidRenderSurfaceHandle ||
         output == runtime::kInvalidRenderSurfaceHandle) {
         if ((!source_is_existing || source_needs_expansion) && source != runtime::kInvalidRenderSurfaceHandle)
             ctx.surface_registry->release(source);
-        if (horizontal != runtime::kInvalidRenderSurfaceHandle) ctx.surface_registry->release(horizontal);
         if (output != runtime::kInvalidRenderSurfaceHandle) ctx.surface_registry->release(output);
         return false;
     }
@@ -288,9 +304,11 @@ bool try_native_full_frame_blur(RenderGraphContext& ctx,
             (void)ctx.backend_surface_api()->release_surface(source);
             ctx.surface_registry->release(source);
         }
-        (void)ctx.backend_surface_api()->release_surface(horizontal);
+        if (horizontal != runtime::kInvalidRenderSurfaceHandle) {
+            (void)ctx.backend_surface_api()->release_surface(horizontal);
+            ctx.surface_registry->release(horizontal);
+        }
         (void)ctx.backend_surface_api()->release_surface(output);
-        ctx.surface_registry->release(horizontal);
         ctx.surface_registry->release(output);
     };
     const auto source_ready = source_is_existing
@@ -312,12 +330,9 @@ bool try_native_full_frame_blur(RenderGraphContext& ctx,
         uploaded = ctx.backend_surface_api()->upload_surface(
             source, desc, framebuffer_rgba_view(result, packed_rgba));
     }
-    const auto created_horizontal = uploaded.ok()
-        ? ctx.backend_surface_api()->create_surface(horizontal, desc)
-        : uploaded;
-    const auto created_output = created_horizontal.ok()
+    const auto created_output = uploaded.ok()
         ? ctx.backend_surface_api()->create_surface(output, desc)
-        : created_horizontal;
+        : uploaded;
     const bool partial_clip = clip && !clip_covers_result(clip, result);
     std::optional<raster::BBox> local_clip;
     if (partial_clip) {
@@ -446,6 +461,12 @@ bool try_native_full_frame_blur(RenderGraphContext& ctx,
             spdlog::warn("[native-blur] half-res unavailable for radius={} — using full-res",
                          params->radius);
         }
+        if (created_output.ok() && !ensure_horizontal()) {
+            spdlog::error("[native-blur] full-res scratch allocation failed for radius={}",
+                          params->radius);
+            cleanup();
+            return false;
+        }
         blurred_vertical = created_output.ok()
             ? ctx.backend_surface_api()->blur_surface(horizontal, source, static_cast<float>(box_radius),
                                         /*horizontal=*/true, /*box_kernel=*/true)
@@ -474,8 +495,10 @@ bool try_native_full_frame_blur(RenderGraphContext& ctx,
         cleanup();
         return false;
     }
-    (void)ctx.backend_surface_api()->release_surface(horizontal);
-    ctx.surface_registry->release(horizontal);
+    if (horizontal != runtime::kInvalidRenderSurfaceHandle) {
+        (void)ctx.backend_surface_api()->release_surface(horizontal);
+        ctx.surface_registry->release(horizontal);
+    }
     if (partial_clip) {
         (void)ctx.backend_surface_api()->release_surface(output);
         ctx.surface_registry->release(output);

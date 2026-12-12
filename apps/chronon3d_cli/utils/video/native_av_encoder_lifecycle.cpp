@@ -416,11 +416,12 @@ std::optional<media::video::MediaProbeInfo> NativeAvEncoder::output_media_facts(
         // every sample it asked the mux to write, including packet-level
         // duplicates, and never estimates from duration.
         stream.frame_count = static_cast<std::int64_t>(frames_written_);
-        // The final avcC is constructed by the MP4 muxer and is a container
-        // fact: the encoder's pre-header extradata is not the byte sequence the
-        // decoder receives. Leave the field unset rather than publish a
-        // different digest; normal/certify still probe it.
-        stream.codec_config_sha256.clear();
+        // MuxSession::observed_media_facts() reads the stream's extradata
+        // AFTER finalize, i.e. the avcC the MP4 muxer actually wrote, and
+        // hashes those bytes. Clearing it here discarded the one fact that
+        // lets RenderingGen's receipt fast path skip ffprobe and a second
+        // encode; normal/certify remain available but are no longer the only
+        // way to learn the identity.
         if (!stream.duration.has_value() && frames_written_ > 0 &&
             stream.frame_rate.numerator > 0 &&
             stream.frame_rate.denominator > 0) {
