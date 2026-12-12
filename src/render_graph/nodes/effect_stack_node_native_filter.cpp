@@ -237,8 +237,13 @@ bool try_native_full_frame_blur(RenderGraphContext& ctx,
                                 const std::optional<raster::BBox>& clip,
                                 runtime::RenderSurfaceHandle borrowed_source,
                                 const Framebuffer* borrowed_source_framebuffer) {
-    if (!ctx.backend || !ctx.surface_registry ||
-        effect_stack.size() != 1) {
+    // Blur is the only filter here that used to probe native surfaces without
+    // asking the backend first: on the software backend every frame re-entered
+    // create_surface, failed with "native surfaces are not supported" and
+    // logged the same error until the render stalled. Degrade to the CPU box
+    // blur once, like every other native effect, instead of retrying per frame.
+    if (!ctx.backend || !ctx.backend_stats_api()->supports_native_surfaces() ||
+        !ctx.surface_registry || effect_stack.size() != 1) {
         return false;
     }
     const auto& instance = effect_stack[0];
