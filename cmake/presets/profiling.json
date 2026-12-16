@@ -54,7 +54,7 @@
       "name": "linux-profile-video",
       "inherits": "base-linux",
       "displayName": "Linux Profile Video (native ffmpeg)",
-      "description": "Hidden profile matrix preset with native FFmpeg, Blend2D and text enabled.",
+      "description": "Hidden profile matrix preset with native FFmpeg, Blend2D and text enabled. The native-ffmpeg vcpkg feature is required by the FFmpeg headers and targets.",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CHRONON3D_BUILD_CLI": "ON",
@@ -70,7 +70,7 @@
         "CHRONON3D_UNITY_BUILD": "ON",
         "CMAKE_UNITY_BUILD_BATCH_SIZE": "16",
         "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": "ON",
-        "VCPKG_MANIFEST_FEATURES": "cli;blend2d;text;tests"
+        "VCPKG_MANIFEST_FEATURES": "cli;blend2d;text;tests;native-ffmpeg"
       }
     },
     {

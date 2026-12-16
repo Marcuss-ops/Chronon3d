@@ -278,24 +278,8 @@ void apply_rounded_coverage_serial(Color* pixels, int w, int h, float radius) {
             source_digest = assets::sha256_string(std::string_view(
                 reinterpret_cast<const char*>(pixels.data()), pixels.size_bytes()));
         }
-        struct RoundedCropIdentity {
-            decltype(cached->gpu_key.content_digest.bytes) digest;
-            std::int32_t x{0};
-            std::int32_t y{0};
-            std::int32_t width{0};
-            std::int32_t height{0};
-            std::uint32_t radius_bits{0};
-        };
-        static_assert(std::is_trivially_copyable_v<RoundedCropIdentity>);
-        const RoundedCropIdentity identity{
-            source_digest.bytes, src_x, src_y, src_w, src_h,
-            std::bit_cast<std::uint32_t>(scaled_radius)};
-        const runtime::GpuAssetKey rounded_key{
-            assets::sha256_string(std::string_view(
-                reinterpret_cast<const char*>(&identity), sizeof(identity))),
-            runtime::PixelFormat::Rgba32Float,
-            static_cast<std::uint32_t>(src_w),
-            static_cast<std::uint32_t>(src_h)};
+        const runtime::GpuAssetKey rounded_key = runtime::make_rounded_image_cache_key(
+            source_digest, src_x, src_y, src_w, src_h, scaled_radius);
         round_src_x = src_x;
         round_src_y = src_y;
         source_origin.x -= static_cast<float>(src_x);

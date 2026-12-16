@@ -1205,10 +1205,10 @@ TEST_CASE("verify_output_contract: real MuxSession facts take the fast path") {
         MESSAGE("probe extradata hash=" << probe_video.codec_config_sha256);
     }
     CHECK_FALSE(mux_video.codec_config_sha256.empty());
-    // The MP4 muxer builds the final avcC; the pre-header extradata is not the
-    // bytes the decoder receives. The fast path leaves this file-only field
-    // unset instead of publishing a different digest.
-    mux_video.codec_config_sha256.clear();
+    // MuxSession::observed_media_facts() reads the extradata after finalize,
+    // i.e. the avcC the MP4 muxer actually wrote; the independent probe must
+    // observe the same bytes.
+    CHECK(mux_video.codec_config_sha256 == probe_video.codec_config_sha256);
     REQUIRE(mux_video.duration.has_value());
     REQUIRE(probe_video.duration.has_value());
     CHECK(mux_video.duration->seconds() ==

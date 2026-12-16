@@ -151,8 +151,11 @@ jobs:
           - profile: core
           - profile: motion
           - profile: video
+            build_args: "--build --parallel 4"
+            require_build: true
           - profile: extended
             build_args: "--build --parallel 4"
+            require_build: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -186,11 +189,26 @@ jobs:
       - run: chmod +x tools/measure_profile.sh
       - name: Measure profile (${{ matrix.profile }})
         run: bash tools/measure_profile.sh "${{ matrix.profile }}" ${{ matrix.build_args }}
+      - name: Validate profile measurement (${{ matrix.profile }})
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests/tools -p 'test_validate_profile_measurement.py'
+          args=(--profile "linux-profile-${{ matrix.profile }}" --sha "${GITHUB_SHA}")
+          if [[ "${{ matrix.require_build }}" == "true" ]]; then
+            args+=(--require-build)
+          fi
+          python3 tools/validate_profile_measurement.py "${args[@]}" \
+            "build/profiles/linux-profile-${{ matrix.profile }}/profile-measurement.json"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: profile-${{ matrix.profile }}-measurement
           path: |
             build/profiles/linux-profile-${{ matrix.profile }}/profile-measurement.json
             build/profiles/linux-profile-${{ matrix.profile }}/profile-measurement.md
+            build/chronon/linux-profile-${{ matrix.profile }}/profile-configure.log
+            build/chronon/linux-profile-${{ matrix.profile }}/profile-build.log
           if-no-files-found: warn
           retention-days: 30

@@ -227,6 +227,83 @@ TEST_CASE("GpuAssetKey identity includes content and upload representation") {
     changed([](auto& key) { ++key.height; });
 }
 
+TEST_CASE("Rounded image cache key is stable for identical crops and invalidates every parameter") {
+    const auto digest = chronon3d::assets::sha256_string("rounded-source-v1");
+    const auto base = chronon3d::runtime::make_rounded_image_cache_key(
+        digest, 4, 6, 8, 4, 3.0f);
+    const auto same = chronon3d::runtime::make_rounded_image_cache_key(
+        digest, 4, 6, 8, 4, 3.0f);
+    CHECK(base == same);
+    CHECK(base.width == 8);
+    CHECK(base.height == 4);
+    CHECK(base.format == chronon3d::runtime::PixelFormat::Rgba32Float);
+    const auto base_hash = chronon3d::runtime::GpuAssetKeyHash{}(base);
+
+    const auto changed = [&](const chronon3d::runtime::GpuAssetKey& key) {
+        CHECK_FALSE(key == base);
+        CHECK(chronon3d::runtime::GpuAssetKeyHash{}(key) != base_hash);
+    };
+    changed(chronon3d::runtime::make_rounded_image_cache_key(
+        chronon3d::assets::sha256_string("rounded-source-v2"), 4, 6, 8, 4, 3.0f));
+    changed(chronon3d::runtime::make_rounded_image_cache_key(digest, 5, 6, 8, 4, 3.0f));
+    changed(chronon3d::runtime::make_rounded_image_cache_key(digest, 4, 7, 8, 4, 3.0f));
+    changed(chronon3d::runtime::make_rounded_image_cache_key(digest, 4, 6, 9, 4, 3.0f));
+    changed(chronon3d::runtime::make_rounded_image_cache_key(digest, 4, 6, 8, 5, 3.0f));
+    changed(chronon3d::runtime::make_rounded_image_cache_key(digest, 4, 6, 8, 4, 3.5f));
+}
+
+TEST_CASE("GpuAssetCache hits identical rounded crops and misses every parameter change") {
+    chronon3d::runtime::RenderSurfaceRegistry registry;
+    CacheBackend backend;
+    chronon3d::runtime::GpuAssetCache cache;
+    cache.attach(registry, backend);
+
+    const auto digest = chronon3d::assets::sha256_string("rounded-cache-source-v1");
+    const auto base = chronon3d::runtime::make_rounded_image_cache_key(
+        digest, 4, 6, 8, 4, 3.0f);
+    const auto acquire = [&](const chronon3d::runtime::GpuAssetKey& key) {
+        const auto pixels = static_cast<std::size_t>(key.width) * key.height * 4U;
+        std::vector<float> upload(pixels, 0.5f);
+        const chronon3d::runtime::SurfaceDesc desc{
+            key.width, key.height, key.format,
+            chronon3d::runtime::ResourceUsage::Storage,
+            chronon3d::runtime::LifetimeClass::JobPersistent,
+            upload.size() * sizeof(float)};
+        return cache.acquire(key, desc, upload);
+    };
+
+    const auto first = acquire(base);
+    REQUIRE(first.ok());
+    CHECK_FALSE(first.cache_hit);
+    CHECK(backend.uploads == 1);
+
+    const auto hit = acquire(base);
+    REQUIRE(hit.ok());
+    CHECK(hit.cache_hit);
+    CHECK(hit.handle == first.handle);
+    CHECK(backend.uploads == 1);
+
+    const std::array<chronon3d::runtime::GpuAssetKey, 6> variants{
+        chronon3d::runtime::make_rounded_image_cache_key(
+            chronon3d::assets::sha256_string("rounded-cache-source-v2"),
+            4, 6, 8, 4, 3.0f),
+        chronon3d::runtime::make_rounded_image_cache_key(digest, 5, 6, 8, 4, 3.0f),
+        chronon3d::runtime::make_rounded_image_cache_key(digest, 4, 7, 8, 4, 3.0f),
+        chronon3d::runtime::make_rounded_image_cache_key(digest, 4, 6, 9, 4, 3.0f),
+        chronon3d::runtime::make_rounded_image_cache_key(digest, 4, 6, 8, 5, 3.0f),
+        chronon3d::runtime::make_rounded_image_cache_key(digest, 4, 6, 8, 4, 3.5f),
+    };
+    for (const auto& variant : variants) {
+        const auto result = acquire(variant);
+        REQUIRE(result.ok());
+        CHECK_FALSE(result.cache_hit);
+    }
+    CHECK(backend.uploads == 1 + variants.size());
+    const auto stats = cache.stats();
+    CHECK(stats.hits == 1);
+    CHECK(stats.misses == 1 + variants.size());
+}
+
 TEST_CASE("GpuAssetCache uses content digests for static logo/background reuse") {
     chronon3d::runtime::RenderSurfaceRegistry registry;
     CacheBackend backend;

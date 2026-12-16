@@ -23,6 +23,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+git_sha="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
+if [[ -z "$git_sha" ]]; then git_sha="unknown"; fi
 
 if [[ $# -lt 1 ]]; then
   cat <<USAGE >&2
@@ -34,7 +36,8 @@ USAGE
   exit 2
 fi
 
-profile="linux-profile-$1"; shift
+profile_name="$1"
+profile="linux-profile-$profile_name"; shift
 do_build=0
 parallel=""
 report_md=""
@@ -72,7 +75,7 @@ case "$profile" in
     bin_targets=(chronon3d_sdk_impl.a chronon3d_cli chronon3d_tests_fast)
     ;;
   *)
-    echo "Profilo sconosciuto: linux-profile-$1 (atteso: core|motion|video|extended)" >&2
+    echo "Profilo sconosciuto: $profile (atteso: core|motion|video|extended)" >&2
     exit 2 ;;
 esac
 
@@ -81,7 +84,36 @@ mkdir -p "$build_dir" "$vcpkg_dir" "build/profiles/$profile"
 # -- 1. configure -----------------------------------------------------------------------
 t0=$(date +%s)
 if ! cmake -S . --preset "$profile" -B "$build_dir" > "$build_dir/profile-configure.log" 2>&1; then
-  echo "configure failed: $build_dir/profile-configure.log" >&2
+  configure_sec=$(( $(date +%s) - t0 ))
+  json_path="build/profiles/$profile/profile-measurement.json"
+  md_path="build/profiles/$profile/profile-measurement.md"
+  if [[ -n "$report_md" ]]; then
+    mkdir -p "$(dirname "$report_md")"
+    md_path="$report_md"
+  fi
+  timestamp_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  cat > "$json_path" <<JSON
+{
+  "profile": "$profile",
+  "timestamp": "$timestamp_utc",
+  "git_sha": "$git_sha",
+  "configure_status": "failed",
+  "configure_sec": $configure_sec,
+  "deps_count": 0,
+  "build_status": "skipped",
+  "build_sec": null,
+  "binaries": {}
+}
+JSON
+  {
+    echo "# Profile measurement — $profile"
+    echo
+    echo "- Timestamp (UTC): $timestamp_utc"
+    echo "- Git SHA: $git_sha"
+    echo "- Configure status: failed (${configure_sec}s)"
+    echo "- Configure log: \`$build_dir/profile-configure.log\`"
+  } > "$md_path"
+  echo "configure failed: $build_dir/profile-configure.log (measurement written: $json_path)" >&2
   exit 3
 fi
 t1=$(date +%s)
@@ -145,6 +177,8 @@ json_path="build/profiles/$profile/profile-measurement.json"
   echo "{"
   echo "  \"profile\": \"$profile\","
   echo "  \"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\","
+  echo "  \"git_sha\": \"$git_sha\","
+  echo "  \"configure_status\": \"ok\","
   echo "  \"configure_sec\": $configure_sec,"
   echo "  \"deps_count\": $deps_count,"
   echo "  \"build_status\": \"$build_status\","
@@ -175,6 +209,7 @@ fi
   echo "# Profile measurement — $profile"
   echo
   echo "- Timestamp (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "- Git SHA: $git_sha"
   echo "- Configure time: ${configure_sec}s"
   echo "- vcpkg deps installed: ${deps_count}"
   echo "- Build status: ${build_status}"

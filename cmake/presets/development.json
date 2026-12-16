@@ -58,7 +58,7 @@
       "name": "linux-asan",
       "inherits": "base-linux",
       "displayName": "Linux ASan + UBSan",
-      "description": "AddressSanitizer + UndefinedBehaviorSanitizer debug preset with tests, CLI, text and Blend2D enabled. Diagnostics are enabled by the canonical test policy.",
+      "description": "AddressSanitizer + UndefinedBehaviorSanitizer debug preset with tests, CLI, video/native FFmpeg, text and Blend2D enabled. The native-ffmpeg vcpkg feature supplies libavcodec/libavformat headers and targets to the video targets.",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CHRONON3D_UNITY_BUILD": "OFF",
@@ -69,11 +69,13 @@
         "CHRONON3D_BUILD_CLI": "ON",
         "CHRONON3D_BUILD_CLI_DEV": "ON",
         "CHRONON3D_ENABLE_TEXT": "ON",
+        "CHRONON3D_ENABLE_VIDEO": "ON",
+        "CHRONON3D_ENABLE_NATIVE_FFMPEG": "ON",
         "CHRONON3D_USE_BLEND2D": "ON",
         "CHRONON3D_DEV_SPLIT_DWARF": "ON",
         "CMAKE_C_COMPILER_LAUNCHER": "ccache",
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
-        "VCPKG_MANIFEST_FEATURES": "cli;blend2d;text;tests;ipc"
+        "VCPKG_MANIFEST_FEATURES": "cli;blend2d;text;tests;ipc;native-ffmpeg"
       }
     },
     {
@@ -93,7 +95,7 @@
         "CHRONON3D_ENABLE_NATIVE_FFMPEG": "ON",
         "CMAKE_C_COMPILER_LAUNCHER": "ccache",
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
-        "VCPKG_MANIFEST_FEATURES": "cli;blend2d;text;tests;ipc"
+        "VCPKG_MANIFEST_FEATURES": "cli;blend2d;text;tests;ipc;native-ffmpeg"
       }
     },
     {

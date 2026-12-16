@@ -16,7 +16,9 @@
 #include <chronon3d/render_graph/render_backend.hpp>
 #include <chronon3d/runtime/render_surface.hpp>
 
+#include <array>
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +26,8 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 #include <utility>
@@ -53,6 +57,34 @@ struct GpuAssetKeyHash {
         return result;
     }
 };
+
+/// Deterministic cache identity for a CPU-rounded image crop. The source
+/// content digest plus the integer crop and the scaled radius fully determine
+/// the cached RGBA32F surface; any change in digest, crop, radius or size must
+/// produce a different key (and therefore a cache miss). Kept byte-compatible
+/// with the identity previously built inline in source_node_native_image.cpp.
+inline GpuAssetKey make_rounded_image_cache_key(
+    const assets::ContentDigest& source_digest,
+    int src_x, int src_y, int src_w, int src_h, float scaled_radius) noexcept {
+    struct Identity {
+        decltype(source_digest.bytes) digest;
+        std::int32_t x{0};
+        std::int32_t y{0};
+        std::int32_t width{0};
+        std::int32_t height{0};
+        std::uint32_t radius_bits{0};
+    };
+    static_assert(std::is_trivially_copyable_v<Identity>);
+    const Identity identity{
+        source_digest.bytes, src_x, src_y, src_w, src_h,
+        std::bit_cast<std::uint32_t>(scaled_radius)};
+    return GpuAssetKey{
+        assets::sha256_string(std::string_view(
+            reinterpret_cast<const char*>(&identity), sizeof(identity))),
+        PixelFormat::Rgba32Float,
+        static_cast<std::uint32_t>(src_w),
+        static_cast<std::uint32_t>(src_h)};
+}
 
 struct GpuAssetAcquireResult {
     RenderSurfaceHandle handle{kInvalidRenderSurfaceHandle};

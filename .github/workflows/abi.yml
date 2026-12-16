@@ -52,7 +52,31 @@ jobs:
 
       - uses: lukka/run-vcpkg@v11
         with:
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+
+      - name: Provision baseline vcpkg bootstrap path
+        run: |
+          set -euo pipefail
+          toolchain="${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+          test -f "$toolchain" || {
+            echo "::error::vcpkg toolchain missing at $toolchain" >&2
+            exit 1
+          }
+          # The pinned baseline wrapper (6d09935) ignores the cache override and
+          # resolves ${baseline}/vcpkg_bootstrap/scripts/buildsystems/vcpkg.cmake.
+          # Expose the external vcpkg at that immutable-baseline-relative path
+          # without editing baseline sources or moving ABI_BASELINE_REF.
+          rm -rf abi-baseline/vcpkg_bootstrap
+          ln -s "${VCPKG_ROOT}" abi-baseline/vcpkg_bootstrap
+          test -f abi-baseline/vcpkg_bootstrap/scripts/buildsystems/vcpkg.cmake
+          test -z "$(git -C abi-baseline status --porcelain --untracked-files=no)" || {
+            echo "::error::baseline checkout was modified" >&2
+            exit 1
+          }
+
+      - name: Self-test ABI gate fixtures
+        run: bash tests/tools/test_check_abi_libabigail.sh
 
       - name: Configure current hardened release
         run: cmake --preset linux-hardened-release -DCHRONON3D_BUILD_C_API=ON
