@@ -494,6 +494,8 @@ TEST_CASE("A1 direct native export route renders a software composition") {
     REQUIRE(exported.success);
     REQUIRE(exported.output_published);
     REQUIRE(exported.copy_eligible);
+    CHECK(exported.frame_transient_release_failures == 0);
+    CHECK(exported.frame_transient_registry_remaining == 0);
     CHECK(exported.sidecar_written_at != std::chrono::steady_clock::time_point{});
     REQUIRE(std::filesystem::exists(output));
     REQUIRE(std::filesystem::exists(sidecar));

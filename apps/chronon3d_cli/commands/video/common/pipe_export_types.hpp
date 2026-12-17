@@ -12,6 +12,7 @@
 #include <chronon3d/core/triple_buffer_arena.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -50,6 +51,11 @@ struct PipeExportResult {
     int frames_rendered{0};
     int frames_enqueued{0};
     int frames_encoded{0};
+    // Native FullGraph teardown facts retained for the in-process render
+    // boundary and regression tests. They are not part of the worker wire
+    // contract or the timing sidecar.
+    std::size_t frame_transient_release_failures{0};
+    std::size_t frame_transient_registry_remaining{0};
     double wall_time_ms{0.0};
     double render_ms{0.0};
     double encode_ms{0.0};

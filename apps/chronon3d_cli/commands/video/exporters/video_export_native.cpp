@@ -116,6 +116,8 @@ PipeExportResult render_and_encode_native(
     auto loop_output = run_pipe_export_loop(
         *session, registry, render_opts, start, end, opts, program);
     auto close_result = close_pipe_encoder(*session);
+    std::size_t transient_release_failures = 0;
+    std::size_t transient_registry_remaining = 0;
 
     media::NativeVideoFrameDecoder::DecodeProfilingStats decode_stats{};
     if (session->native_decoder) {
@@ -173,12 +175,14 @@ PipeExportResult render_and_encode_native(
         // per-frame surfaces in RenderSurfaceRegistry forever (the daemon
         // logged +9 handles/frame and ~1M live handles after hours).
         if (auto* rt = session->renderer_ptr()->execution_context().runtime) {
-            const auto release_failures =
+            transient_release_failures =
                 release_frame_transient_registry_entries(rt->surface_registry());
-            if (release_failures > 0) {
+            transient_registry_remaining = rt->surface_registry()
+                .handles_with_lifetime(runtime::LifetimeClass::FrameTransient).size();
+            if (transient_release_failures > 0 || transient_registry_remaining > 0) {
                 spdlog::error(
-                    "[video] transient registry teardown left {} surface(s) unreleased",
-                    release_failures);
+                    "[video] transient registry teardown failures={} remaining={}",
+                    transient_release_failures, transient_registry_remaining);
             }
         }
     }
@@ -204,6 +208,8 @@ PipeExportResult render_and_encode_native(
 
     auto result = make_pipe_export_result(*session, loop_output.loop_result, close_result,
                                           loop_output.render_ms, encode_ms, wall_time_ms);
+    result.frame_transient_release_failures = transient_release_failures;
+    result.frame_transient_registry_remaining = transient_registry_remaining;
     auto* counters = session->renderer_ptr()
         ? session->renderer_ptr()->counters() : &session->direct_yuv_session->counters;
 
