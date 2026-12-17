@@ -57,6 +57,7 @@ if(TARGET chronon3d_cli_video_export)
         cli/test_pipe_export_queue.cpp
         cli/test_pipe_export_helpers.cpp
         cli/test_gpu_slot_pool.cpp
+        cli/test_surface_registry_zero_leak.cpp
         cli/test_video_sink_encoders.cpp
         cli/test_ffmpeg_export_options.cpp
         cli/test_packet_assembler_contract.cpp

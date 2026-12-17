@@ -1,5 +1,6 @@
 #include "../common/pipe_export_pipeline.hpp"
 #include "../common/pipe_export_helpers.hpp"
+#include "../common/transient_surface_cleanup.hpp"
 #include "video_export_native_support.hpp"
 #include "pipe_timing_sidecar.hpp"
 #include "../../../utils/process_start.hpp"
@@ -166,6 +167,20 @@ PipeExportResult render_and_encode_native(
 #endif
         session->native_decoder.reset();
         backend.release_frame_transient_surfaces();
+        // The native encoder path returns directly to the daemon without the
+        // legacy finalize_render_job() cleanup, so release the FrameTransient
+        // registry entries here too. Without this, every job leaves its
+        // per-frame surfaces in RenderSurfaceRegistry forever (the daemon
+        // logged +9 handles/frame and ~1M live handles after hours).
+        if (auto* rt = session->renderer_ptr()->execution_context().runtime) {
+            const auto release_failures =
+                release_frame_transient_registry_entries(rt->surface_registry());
+            if (release_failures > 0) {
+                spdlog::error(
+                    "[video] transient registry teardown left {} surface(s) unreleased",
+                    release_failures);
+            }
+        }
     }
     nvml_sampler.stop();
     const auto nvml_stats = nvml_sampler.stats();

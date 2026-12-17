@@ -14,6 +14,7 @@
 
 extern "C" {
 #include <libavutil/dict.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/samplefmt.h>
 }
@@ -22,6 +23,43 @@ namespace chronon3d::media {
 namespace {
 
 constexpr int kMuxAvioBufferSize = 64 * 1024;
+
+// The encoder context can run on hardware frames (NVENC consumes AV_PIX_FMT_CUDA
+// with an NV12 sw_format) while the H.264 bitstream it emits is yuv420p.
+// avcodec_parameters_from_context copies codec_->pix_fmt (CUDA) into the MP4
+// stream's codecpar; observed_media_facts then reports `cuda` and the output
+// contract fast path rejects the artifact with a false
+// "pixel format mismatch: got cuda, expected yuv420p" warning even though
+// ffprobe of the same bytes reports yuv420p. Resolve the bitstream format
+// from the frames context sw_format and normalise the semi-planar staging
+// layouts (NV12/NV21 -> yuv420p, P010 -> yuv420p10le).
+[[nodiscard]] AVPixelFormat bitstream_pixel_format(const AVCodecContext& codec) noexcept {
+    AVPixelFormat format = codec.pix_fmt;
+    if (format >= 0) {
+        const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(format);
+        const bool hwaccel =
+            desc != nullptr && (desc->flags & AV_PIX_FMT_FLAG_HWACCEL) != 0;
+        if (hwaccel && codec.hw_frames_ctx != nullptr &&
+            codec.hw_frames_ctx->data != nullptr) {
+            const auto* frames =
+                reinterpret_cast<const AVHWFramesContext*>(codec.hw_frames_ctx->data);
+            if (frames->sw_format >= 0 &&
+                frames->sw_format != AV_PIX_FMT_NONE) {
+                format = frames->sw_format;
+            }
+        }
+    }
+    switch (format) {
+        case AV_PIX_FMT_NV12:
+        case AV_PIX_FMT_NV21:
+            return AV_PIX_FMT_YUV420P;
+        case AV_PIX_FMT_P010LE:
+        case AV_PIX_FMT_P010BE:
+            return AV_PIX_FMT_YUV420P10LE;
+        default:
+            return format;
+    }
+}
 
 [[nodiscard]] constexpr bool valid_av_rational(AVRational value) noexcept {
     return value.num > 0 && value.den > 0;
@@ -90,6 +128,13 @@ bool MuxSession::open(const MuxOpenConfig& config, std::string& reason) {
     if (copy_result < 0) {
         reason = "failed to copy output video codec parameters";
         return false;
+    }
+    if (config.video_codec != nullptr) {
+        const AVPixelFormat bitstream_format =
+            bitstream_pixel_format(*config.video_codec);
+        if (bitstream_format >= 0 && bitstream_format != AV_PIX_FMT_NONE) {
+            video_stream_->codecpar->format = bitstream_format;
+        }
     }
     // An explicit track time base wins over the encoder's: the canonical lane
     // emits at 1/24 into the encoder but must carry a 1/90000 MP4 track, the

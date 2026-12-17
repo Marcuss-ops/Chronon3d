@@ -76,7 +76,12 @@ int command_doctor(const CompositionRegistry& /*registry*/,
              false
 #endif
             },
-            {"build_sha", git_sha}
+            {"build_sha", git_sha},
+#ifdef NDEBUG
+            {"build_type", "Release"}
+#else
+            {"build_type", "Debug"}
+#endif
         };
         nlohmann::json gpu_effects = nlohmann::json::array();
         for (const auto& capability : graph::kGpuEffectCapabilityRows) {

@@ -34,7 +34,13 @@ int main(int argc, char** argv) {
 #else
         std::cout << "Chronon3d unknown-version";
 #endif
-        std::cout << " (chronon.render-plan.v2)\n";
+        std::cout << " (chronon.render-plan.v2)";
+#ifdef NDEBUG
+        std::cout << " build=Release";
+#else
+        std::cout << " build=Debug";
+#endif
+        std::cout << "\n";
         return 0;
     }
 
