@@ -75,6 +75,21 @@ void VulkanBackend::Impl::create_cuda_external_surface(
     auto& physical = surfaces.physical_surfaces[slot];
     make_image(physical.image, desc.width, desc.height, true,
                to_vk_format(desc.format));
+    // Establish the Vulkan image layout before handing the allocation to
+    // CUDA. The decoder writes the external memory before Vulkan's first
+    // read, so transitioning from UNDEFINED on that later acquire would
+    // discard the decoded contents. Initialize to GENERAL and release queue
+    // ownership now; the first CUDA-produced frame can then be acquired with
+    // a GENERAL -> GENERAL external ownership transfer.
+    begin_command_buffer();
+    transition(command_buffer, physical.image.image,
+               VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    emit_cuda_surface_ownership_transfer(command_buffer, slot, false);
+    // Wait only for this standalone initialization submission. submit(true)
+    // also drains/retire all frame-batch slots, which can retire a planned
+    // transient handle that the importer has just bound for CUDA.
+    submit(false);
+    wait_for_standalone();
     // make_image() owns the interop invariant: any exportable image gets the
     // external semaphore pair + generation, so this path and the graph
     // re-materialization path produce the same contract.
@@ -94,7 +109,16 @@ CudaExternalMemoryInfo VulkanBackend::Impl::export_cuda_external_memory(
     const auto image_it = surfaces.physical_surfaces.find(binding->second);
     if (image_it == surfaces.physical_surfaces.end() ||
         !image_it->second.image.exportable) {
-        throw std::invalid_argument("surface is not exportable to CUDA");
+        const bool image_found = image_it != surfaces.physical_surfaces.end();
+        const bool exportable = image_found && image_it->second.image.exportable;
+        throw std::invalid_argument(
+            "surface is not exportable to CUDA (handle=" +
+            std::to_string(handle) + " slot=" +
+            std::to_string(binding->second) + " image_found=" +
+            std::to_string(image_found) + " exportable=" +
+            std::to_string(exportable) + " unplanned=" +
+            std::to_string(surfaces.unplanned_surface_handles.contains(handle)) +
+            ")");
     }
     const auto alloc_info =
         memory_manager.allocation_info(image_it->second.image.allocation);

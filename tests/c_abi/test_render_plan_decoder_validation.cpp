@@ -1343,3 +1343,98 @@ TEST_CASE("resolved camera samples carry DOF and physical optics") {
     bad_highlight_gain["camera"]["dof"]["highlight_gain"] = 8.01;
     CHECK_FALSE(chronon3d::render_plan::decode_render_plan(bad_highlight_gain));
 }
+
+
+namespace {
+nlohmann::json subtitle_plan_with_layers(nlohmann::json layers) {
+    return nlohmann::json{
+        {"schema", "chronon.render-plan.v2"},
+        {"version", 2},
+        {"canvas", {{"width", 1920}, {"height", 1080}, {"fps_num", 30}, {"fps_den", 1},
+                     {"duration_frames", 90}}},
+        {"layers", std::move(layers)},
+        {"output", {{"path", "out.mp4"}}}};
+}
+nlohmann::json subtitle_cue_layer(const std::string& id, const std::string& text,
+                                  std::int64_t start, std::int64_t duration) {
+    return nlohmann::json{
+        {"id", id}, {"type", "text"}, {"text", text},
+        {"start_frame", start}, {"duration_frames", duration},
+        {"position", {960.0, 864.0}},
+        {"style", {{"font", "assets/fonts/Poppins-Bold.ttf"}, {"font_size", 58.0},
+                    {"fill", "#FFFFFF"}}}};
+}
+} // namespace
+
+TEST_CASE("render plan subtitle gate accepts two lines and contiguous cues") {
+    const auto plan = subtitle_plan_with_layers(nlohmann::json::array({
+        subtitle_cue_layer("subtitle_cue_0", "prima riga\nseconda riga", 0, 30),
+        subtitle_cue_layer("subtitle_cue_1", "cue successiva", 30, 60),
+    }));
+    const auto decoded = chronon3d::render_plan::decode_render_plan(plan);
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->layers.size() == 2);
+}
+
+TEST_CASE("render plan subtitle gate rejects more than two lines") {
+    const auto plan = subtitle_plan_with_layers(nlohmann::json::array({
+        subtitle_cue_layer("subtitle_cue_0", "uno\ndue\ntre", 0, 30),
+    }));
+    const auto decoded = chronon3d::render_plan::decode_render_plan(plan);
+    REQUIRE_FALSE(decoded.has_value());
+    CHECK(decoded.error().code == "subtitle_cue_too_many_lines");
+}
+
+TEST_CASE("render plan subtitle gate rejects overlapping cues") {
+    const auto plan = subtitle_plan_with_layers(nlohmann::json::array({
+        subtitle_cue_layer("subtitle_cue_0", "prima", 0, 45),
+        subtitle_cue_layer("subtitle_cue_1", "seconda", 30, 45),
+    }));
+    const auto decoded = chronon3d::render_plan::decode_render_plan(plan);
+    REQUIRE_FALSE(decoded.has_value());
+    CHECK(decoded.error().code == "subtitle_cue_overlap");
+}
+
+TEST_CASE("render plan subtitle gate rejects empty or out-of-canvas cues") {
+    const auto empty_plan = subtitle_plan_with_layers(nlohmann::json::array({
+        subtitle_cue_layer("subtitle_cue_0", "", 0, 30),
+    }));
+    const auto empty = chronon3d::render_plan::decode_render_plan(empty_plan);
+    REQUIRE_FALSE(empty.has_value());
+    CHECK(empty.error().code == "subtitle_cue_empty");
+
+    const auto overflow_plan = subtitle_plan_with_layers(nlohmann::json::array({
+        subtitle_cue_layer("subtitle_cue_0", "ciao", 70, 30),
+    }));
+    const auto overflow = chronon3d::render_plan::decode_render_plan(overflow_plan);
+    REQUIRE_FALSE(overflow.has_value());
+    CHECK(overflow.error().code == "subtitle_cue_outside_canvas");
+}
+
+TEST_CASE("render plan subtitle gate requires an explicit lower-canvas position") {
+    auto missing_plan = subtitle_plan_with_layers(nlohmann::json::array({
+        { {"id", "subtitle_cue_0"}, {"type", "text"}, {"text", "ciao"},
+          {"start_frame", 0}, {"duration_frames", 30},
+          {"style", {{"font", "assets/fonts/Poppins-Bold.ttf"},
+                     {"font_size", 58.0}, {"fill", "#FFFFFF"}}} },
+    }));
+    const auto missing = chronon3d::render_plan::decode_render_plan(missing_plan);
+    REQUIRE_FALSE(missing.has_value());
+    CHECK(missing.error().code == "subtitle_cue_position_missing");
+
+    auto top_plan = subtitle_plan_with_layers(nlohmann::json::array({
+        subtitle_cue_layer("subtitle_cue_0", "ciao", 0, 30),
+    }));
+    top_plan["layers"][0]["position"] = {960.0, 400.0};
+    const auto top = chronon3d::render_plan::decode_render_plan(top_plan);
+    REQUIRE_FALSE(top.has_value());
+    CHECK(top.error().code == "subtitle_cue_outside_canvas");
+
+    auto beyond_plan = subtitle_plan_with_layers(nlohmann::json::array({
+        subtitle_cue_layer("subtitle_cue_0", "ciao", 0, 30),
+    }));
+    beyond_plan["layers"][0]["position"] = {1920.0, 864.0};
+    const auto beyond = chronon3d::render_plan::decode_render_plan(beyond_plan);
+    REQUIRE_FALSE(beyond.has_value());
+    CHECK(beyond.error().code == "subtitle_cue_outside_canvas");
+}

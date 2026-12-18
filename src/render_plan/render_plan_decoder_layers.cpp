@@ -121,6 +121,87 @@ std::optional<PlanDecodeError> decode_plan_layers(
         ++layer_index;
     }
 
+    // CR-06 symmetric subtitle gate (RenderingGen enforces the same contract
+    // before handing the plan over): subtitle cue layers may render at most two
+    // lines, must be text layers, must stay inside the canvas and may never
+    // overlap each other (one active caption block per frame).
+    struct SubtitleWindow {
+        std::size_t index{0};
+        std::int64_t start{0};
+        std::int64_t end{0};
+    };
+    std::vector<SubtitleWindow> subtitle_windows;
+    for (std::size_t index = 0; index < plan.layers.size(); ++index) {
+        const auto& layer = plan.layers[index];
+        if (layer.id.rfind("subtitle_cue_", 0) != 0) continue;
+        const auto path = "layers[" + std::to_string(index) + "]";
+        if (layer.type != LayerType::Text) {
+            return PlanDecodeError{path,
+                "subtitle cue layer '" + layer.id + "' must be a text layer",
+                "subtitle_cue_not_text", "render-plan-subtitle-gate"};
+        }
+        if (layer.text.empty()) {
+            return PlanDecodeError{path,
+                "subtitle cue layer '" + layer.id + "' has no text",
+                "subtitle_cue_empty", "render-plan-subtitle-gate"};
+        }
+        std::int64_t lines = 1;
+        for (const char ch : layer.text) {
+            if (ch == '\n') ++lines;
+        }
+        if (lines > 2) {
+            return PlanDecodeError{path,
+                "subtitle cue layer '" + layer.id + "' renders " +
+                    std::to_string(lines) + " lines (max 2)",
+                "subtitle_cue_too_many_lines", "render-plan-subtitle-gate"};
+        }
+        if (layer.position_dimensions < 2) {
+            return PlanDecodeError{path + ".position",
+                "subtitle cue layer '" + layer.id +
+                    "' requires an explicit 2D position",
+                "subtitle_cue_position_missing", "render-plan-subtitle-gate"};
+        }
+        const auto x = layer.position[0];
+        const auto y = layer.position[1];
+        if (x < 0.0f || x >= static_cast<float>(plan.canvas.width) ||
+            y < static_cast<float>(plan.canvas.height) / 2.0f ||
+            y >= static_cast<float>(plan.canvas.height)) {
+            return PlanDecodeError{path + ".position",
+                "subtitle cue layer '" + layer.id +
+                    "' position must stay in the lower canvas half",
+                "subtitle_cue_outside_canvas", "render-plan-subtitle-gate"};
+        }
+        const auto start = layer.start_frame.value_or(Frame{0}).integral();
+        const auto duration = layer.duration_frames.value_or(plan.canvas.duration).integral();
+        if (duration <= 0) {
+            return PlanDecodeError{path,
+                "subtitle cue layer '" + layer.id + "' has a non-positive duration",
+                "subtitle_cue_empty_window", "render-plan-subtitle-gate"};
+        }
+        const auto canvas_duration = plan.canvas.duration.integral();
+        if (start < 0 || start > canvas_duration ||
+            duration > canvas_duration - start) {
+            return PlanDecodeError{path,
+                "subtitle cue layer '" + layer.id + "' window exceeds the canvas duration",
+                "subtitle_cue_outside_canvas", "render-plan-subtitle-gate"};
+        }
+        subtitle_windows.push_back(SubtitleWindow{index, start, start + duration});
+    }
+    std::sort(subtitle_windows.begin(), subtitle_windows.end(),
+        [](const SubtitleWindow& a, const SubtitleWindow& b) {
+            if (a.start != b.start) return a.start < b.start;
+            return a.index < b.index;
+        });
+    for (std::size_t i = 1; i < subtitle_windows.size(); ++i) {
+        if (subtitle_windows[i].start < subtitle_windows[i - 1].end) {
+            return PlanDecodeError{
+                "layers[" + std::to_string(subtitle_windows[i].index) + "]",
+                "subtitle cue windows overlap at frame " +
+                    std::to_string(subtitle_windows[i].start),
+                "subtitle_cue_overlap", "render-plan-subtitle-gate"};
+        }
+    }
+
     for (std::size_t index = 0; index < plan.layers.size(); ++index) {
         auto& layer = plan.layers[index];
         if (!layer.follow_path) continue;
