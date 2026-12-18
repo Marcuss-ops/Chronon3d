@@ -1,5 +1,9 @@
 #include "daemon_service.hpp"
 #include "daemon_service_internal.hpp"
+#include "../commands/dev/doctor_report.hpp"
+#include "chronon_ipc.hpp"
+
+#include <unistd.h>
 
 #include <chronon3d/api/render_engine.hpp>
 #include <spdlog/spdlog.h>
@@ -49,6 +53,36 @@ ipc::Reply DaemonService::ipc_status() {
 
 ipc::Reply DaemonService::ipc_cache_stats() {
     return ipc::Reply{ipc::Status::Ok, format_cache_stats()};
+}
+
+// CAPABILITIES: the running daemon declares itself. The declaration body is the
+// canonical doctor report (same producer as `doctor --json`); the envelope adds
+// only facts that belong to the LIVE process and that no on-disk snapshot can
+// prove: the wire protocol this daemon speaks, its pid, and how many jobs it is
+// currently executing (so a producer can distinguish "capable but busy" from
+// "incapable").
+ipc::Reply DaemonService::ipc_capabilities() {
+    DoctorOptions options;
+    options.json = true;
+    const DoctorReport report = run_doctor(options);
+    nlohmann::json envelope = doctor_report_json(report);
+    envelope["declaration"] = "daemon_runtime";
+    envelope["protocol_version"] = ipc::kProtocolVersion;
+    envelope["pid"] = static_cast<long long>(::getpid());
+    std::size_t active_jobs = 0;
+    {
+        std::lock_guard lock(m_job_status_mutex);
+        for (const auto& [id, record] : m_job_statuses) {
+            (void)id;
+            if (record.state == JobState::Prepared || record.state == JobState::Running) {
+                ++active_jobs;
+            }
+        }
+    }
+    envelope["active_jobs"] = active_jobs;
+    envelope["frames_rendered"] = m_render_count.load(std::memory_order_relaxed);
+    envelope["total_render_ms"] = m_total_render_ms.load(std::memory_order_relaxed);
+    return ipc::Reply{ipc::Status::Ok, envelope.dump()};
 }
 
 DaemonService::JobAdmissionResult DaemonService::begin_job_status(std::string_view job_id) {

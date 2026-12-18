@@ -180,6 +180,12 @@ private:
     ipc::Reply ipc_render_batch(const std::string& payload);
     ipc::Reply ipc_status();
     ipc::Reply ipc_cache_stats();
+    /// Canonical capability declaration of THIS running daemon (the doctor
+    /// report this binary produces) plus the runtime envelope (protocol
+    /// version, pid, active jobs). A daemon's own declaration is the only
+    /// proof of the revision actually serving a socket: a `doctor --json` of
+    /// the binary on disk is a CLI snapshot, not the daemon process.
+    ipc::Reply ipc_capabilities();
     ipc::Reply ipc_get_job_status(const std::string& job_id);
     /// Attach a duplicate RENDER_JOB to the attempt that already owns the
     /// job_id. It waits for that attempt's terminal state and replays it, so a

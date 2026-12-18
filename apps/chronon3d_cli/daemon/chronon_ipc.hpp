@@ -107,6 +107,7 @@ enum class Command : std::uint32_t {
     GetJobStatus  = 8,   ///< payload: daemon job_id → JSON lifecycle snapshot
     RenderBatch   = 9,   ///< payload: JSON {jobs:[RENDER_JOB payload, ...]}
     CacheStats    = 10,  ///< no payload → live RuntimeContext cache snapshot
+    Capabilities  = 11,  ///< no payload → canonical doctor declaration of the RUNNING daemon + runtime envelope
 };
 
 enum class Status : std::uint32_t {

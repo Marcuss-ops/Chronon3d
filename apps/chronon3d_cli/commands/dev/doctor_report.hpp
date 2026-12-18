@@ -18,6 +18,8 @@
 //     engine identity when the C API is built.
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include <nlohmann/json.hpp>
+
 #include <string>
 #include <vector>
 
@@ -53,6 +55,17 @@ struct DoctorOptions {
 /// wrapped so a single broken check degrades to `Fail` with a message rather
 /// than aborting the report.
 DoctorReport run_doctor(const DoctorOptions& options);
+
+/// Canonical machine-readable declaration of this binary's build and
+/// environment capabilities.
+///
+/// This is the ONE producer of the `capabilities` JSON block: `doctor --json`
+/// prints it and the daemon's IPC CAPABILITIES reply serves it, so a daemon
+/// runtime can never declare a capability set that a second detector in Go (or
+/// a second copy in C++) would disagree about. Callers add their own runtime
+/// envelope (protocol version, pid, active jobs) around this declaration; the
+/// capabilities themselves are owned here.
+nlohmann::json doctor_report_json(const DoctorReport& report);
 
 /// Lower-case canonical name for machine-readable output ("pass", "warn",
 /// "fail", "skip").

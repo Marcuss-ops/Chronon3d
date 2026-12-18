@@ -78,6 +78,8 @@ ipc::Reply DaemonService::handle_ipc(const ipc::Request& req) {
             return ipc_cache_stats();
         case ipc::Command::Status:
             return ipc_status();
+        case ipc::Command::Capabilities:
+            return ipc_capabilities();
         case ipc::Command::Shutdown:
             m_running.store(false, std::memory_order_release);
             m_admission_cv.notify_all();
