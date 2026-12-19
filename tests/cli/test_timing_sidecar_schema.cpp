@@ -444,11 +444,19 @@ TEST_CASE("A5 sidecar: the summary serializer freezes its key set and its derive
     timings.target_fps = 24.0;
     timings.target_fps_num = 24;
     timings.target_fps_den = 1;
+    // The mask counters are optional process metrics: the frozen key set only
+    // holds when they were measured, so the fixture measures them.
+    timings.cpu_breakdown.mask_native_applied_frames = 5u;
+    timings.cpu_breakdown.mask_cpu_fallback_frames = 2u;
+    timings.cpu_breakdown.mask_native_failed_frames = 1u;
 
     const auto summary = chronon3d::cli::pipe_timing_detail::build_summary_section(
         ctx, {4.0}, timings);
 
     CHECK(keys_of(summary) == frozen_summary_keys());
+    CHECK(summary.at("mask_native_applied_frames") == 5u);
+    CHECK(summary.at("mask_cpu_fallback_frames") == 2u);
+    CHECK(summary.at("mask_native_failed_frames") == 1u);
     CHECK(keys_of(summary.at("first_frame")) ==
           std::set<std::string>{"frame", "wall_duration_ms", "queue_wait_ms",
                                 "render_total_ms", "render", "conversion",
@@ -468,7 +476,11 @@ TEST_CASE("A5 sidecar: the summary serializer freezes its key set and its derive
           doctest::Approx((1000.0 / 40.0) / 24.0));
 
     // With no declared rate there is no budget to exceed — and no fabricated one.
+    // The mask counters stay measured (0 frames), so the frozen key set holds.
     JobTimings unrated;
+    unrated.cpu_breakdown.mask_native_applied_frames = 0u;
+    unrated.cpu_breakdown.mask_cpu_fallback_frames = 0u;
+    unrated.cpu_breakdown.mask_native_failed_frames = 0u;
     const auto unrated_summary =
         chronon3d::cli::pipe_timing_detail::build_summary_section(
             ctx, {4.0}, unrated);

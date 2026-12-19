@@ -15,6 +15,15 @@ void add_layer_style_and_shape(CanonicalPlanWriter& out, const LayerPlan& layer)
         add_optional(out, span.font_size_multiplier, [](auto& writer, float value) {
             writer.add_float(value);
         });
+        // A per-span font is a first-class asset reference (the span renders
+        // with a different typeface), so it belongs to the content
+        // fingerprint: a cache key must never serve a plan refonted in place.
+        add_optional(out, span.font, [](auto& writer, const FontSpec& font) {
+            writer.add_string(font.font_path);
+            writer.add_string(font.font_family);
+            writer.add_size(static_cast<std::uint64_t>(font.font_weight));
+            writer.add_string(font.font_style);
+        });
         add_optional(out, span.tracking, [](auto& writer, float value) {
             writer.add_float(value);
         });

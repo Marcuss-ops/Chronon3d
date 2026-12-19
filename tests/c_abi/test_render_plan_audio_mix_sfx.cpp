@@ -39,7 +39,10 @@ TEST_CASE("audio mix compiler lowers deterministic image cue timing and gain on 
     CHECK(compiled->filter_complex.find("atrim=start_sample=0:end_sample=12000") != std::string::npos);
     CHECK(compiled->filter_complex.find("adelay=48000S:all=1") != std::string::npos);
     CHECK(compiled->filter_complex.find("volume='pow(10") != std::string::npos);
-    CHECK(compiled->filter_complex.find("-18.000000") != std::string::npos);
+    // A flat clip gain compiles to ONE constant linear volume filter, not a
+    // per-frame gain expression (8 MiB filter budget, commit 458e59a150).
+    // -18 dB => 10^(-18/20) = 0.125892541179.
+    CHECK(compiled->filter_complex.find("volume=0.125892541179") != std::string::npos);
     CHECK(compiled->filter_complex.find("sidechaincompress") == std::string::npos);
     CHECK(compiled->filter_complex.find("[clip0]amix=inputs=1:duration=longest:normalize=0[sfx];") != std::string::npos);
     std::filesystem::remove_all(root);
